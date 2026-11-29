@@ -3,7 +3,7 @@ import { shortVideoName } from './display-name.mjs';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, Archive, Check, ChevronDown, ChevronRight, Copy, CornerDownRight, Ellipsis, Film, Folder as FolderIcon, History, FolderInput, FolderOpen, FolderPlus, Layers, Play, RefreshCw, Search, Upload, X } from 'lucide-react';
 import type {
-  AdoptedShot, ImportRequest, ProjectVideo, ProjectVideoCollection, ProjectVideoWorkspaceProps,
+  AdoptedShot, Folder, ImportRequest, ProjectVideo, ProjectVideoCollection, ProjectVideoWorkspaceProps,
   PromptInput, Receipt, ReferencePrompt, UpdateVideoRequest, UpgradePreview,
 } from './types';
 import './project-videos.css';
@@ -26,6 +26,7 @@ import type {FolderView} from './types';
 import {hasPastedPath, pastedPath, serverIsMac, shortcut, usePlatformWords} from '../platform-words';
 
 type MenuName = 'more' | 'dir' | 'detail' | 'ctx';
+type FolderCardContext = {id: string; trigger: HTMLButtonElement};
 type PromptDraft = { mode: PromptInput['mode']; id: string; title: string; text: string };
 type EditDraft = { expectedRevision: number; title: string; notes: string; prompt: PromptDraft };
 type Task = {
@@ -172,7 +173,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   const [multiPicked, setMultiPicked] = useState<string[]>([]);
   const picked = multiPicked.length > 1 ? multiPicked : selectedId ? [selectedId] : [];
   const anchorRef = useRef('');
-  const [ctxPos, setCtxPos] = useState<{x: number; y: number} | null>(null);
+  const [ctxPos, setCtxPos] = useState<{x: number; y: number; folder?: FolderCardContext} | null>(null);
   const [marquee, setMarquee] = useState<{x: number; y: number; w: number; h: number} | null>(null);
   const [revealConfirm, setRevealConfirm] = useState(false);
   // 合同 D 的任务状态放在项目会话层：弹窗收起、切页、切项目都不会丢掉原请求
@@ -615,7 +616,8 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   }
   const openRejectRole = () => { if (!reject.openRole({roles, folders})) setNotice('上一笔废片收纳还没有结清，请先在页面顶部查看它的结果。'); };
   const rejectBlocked = locked || operationPending || reject.attention || protectionBlocked;
-  const folderCards = <FolderCards folders={folders.filter(f => !rejectSet.has(f.id))} current={folderId} breadcrumbs={collection?.breadcrumbs} projectId={projectId} onNavigate={navigateFolder} onMoveVideo={readOnly || !!sending || modalOpen ? undefined : moveVideosTo} moveBlockedReason={operationPending ? '上一笔移动完成后才能放进来' : undefined}/>;
+  const folderCards = <FolderCards folders={folders.filter(f => !rejectSet.has(f.id))} current={folderId} breadcrumbs={collection?.breadcrumbs} projectId={projectId} onNavigate={navigateFolder} onMoveVideo={readOnly || !!sending || modalOpen ? undefined : moveVideosTo} moveBlockedReason={operationPending ? '上一笔移动完成后才能放进来' : undefined}
+    onCardMenu={(id, x, y, trigger) => openContext(x, y, {id, trigger})}/>;
   const orderedFolders = useMemo(() => {
     const out: {folder: typeof folders[number]; depth: number}[] = [];
     const walk = (parentId: string, depth: number, seen: Set<string>) => {
@@ -645,15 +647,22 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   useEffect(() => { setOpenMenu(old => old === 'ctx' ? old : ''); }, [selectedId]);
   useEffect(() => {
     if (!openMenu) return;
-    sessionRef.current?.querySelector<HTMLElement>(`[data-pv-menu="${openMenu}"] [role^="menuitem"]:not(:disabled)`)?.focus();
+    const menu = sessionRef.current?.querySelector<HTMLElement>(`[data-pv-menu="${openMenu}"]`);
+    (menu?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? menu)?.focus();
     const down = (e: PointerEvent) => { if (!(e.target instanceof Element) || !e.target.closest(`[data-pv-menu-wrap="${openMenu}"]`)) setOpenMenu(''); };
     document.addEventListener('pointerdown', down);
     return () => document.removeEventListener('pointerdown', down);
-  }, [openMenu]);
+  }, [openMenu, ctxPos]);
   function menuKeys(e: React.KeyboardEvent<HTMLDivElement>, name: string) {
     const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)'));
     const index = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpenMenu(''); (name === 'ctx' ? sessionRef.current?.querySelector<HTMLElement>(`[data-video-id="${CSS.escape(anchorRef.current)}"]`) : sessionRef.current?.querySelector<HTMLElement>(`[data-pv-menu-wrap="${name}"] > button`))?.focus(); }
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation(); setOpenMenu('');
+      const trigger = name === 'ctx'
+        ? ctxPos?.folder?.trigger ?? sessionRef.current?.querySelector<HTMLElement>(`[data-video-id="${CSS.escape(anchorRef.current)}"]`)
+        : sessionRef.current?.querySelector<HTMLElement>(`[data-pv-menu-wrap="${name}"] > button`);
+      trigger?.focus();
+    }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus(); }
     else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); items[e.key === 'Home' ? 0 : items.length - 1]?.focus(); }
     else if (e.key === 'Tab') setOpenMenu('');
@@ -674,7 +683,22 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   const dirBlocked = !['all', 'root'].includes(folderId) && folderBlocked(folderId);
   const dirDisabled = locked || operationPending || dirBlocked || protectionBlocked;
   // 「成片」是每集的保留文件夹：拾光里不能改名、移动、删除（后端同样拒绝 FOLDER_RESERVED）
-  const dirReserved = !['all', 'root', 'reject'].includes(folderId) && (roles?.finalFolderId === folderId || folders.some(f => f.id === folderId && f.role === 'final'));
+  const currentFolder = folders.find(folder => folder.id === folderId);
+  const contextFolderId = ctxPos?.folder?.id;
+  const contextFolder = contextFolderId ? folders.find(folder => folder.id === contextFolderId) : undefined;
+  const folderReserved = (folder: Folder) => roles?.finalFolderId === folder.id || folder.role === 'final' || folder.locked;
+  const dirReserved = currentFolder && folderReserved(currentFolder);
+  function deleteFolderItem(folder: Folder, trigger?: HTMLButtonElement) {
+    const reserved = folderReserved(folder), receiving = folderBlocked(folder.id);
+    const hint = reserved ? '成片保留文件夹不能删除'
+      : !folder.available ? '目录不可用'
+      : receiving ? '该文件夹或其子目录正在接收视频'
+      : operationPending ? '上一笔完成后可用' : protectionHint;
+    return menuItem('删除文件夹…', () => {
+      trigger?.focus();
+      setFolderAction({kind: 'delete-folder', folderId: folder.id, label: `项目根目录 / ${folderLabel(folder.id)}`});
+    }, {disabled: locked || operationPending || protectionBlocked || !folder.available || reserved || receiving, danger: true, hint});
+  }
   const receivingId = task?.kind === 'import' && !terminal(task.receipt) ? task.folderId : '';
   const attentionCount = videos.filter(attention).length;
   const formId = `pv-detail-form-${projectId}`;
@@ -704,8 +728,9 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
     }
     anchorRef.current = id; applyPick([id]);
   }
-  function openContext(x: number, y: number) {
-    setCtxPos({x: Math.max(8, Math.min(x, window.innerWidth - 268)), y: Math.max(8, Math.min(y, window.innerHeight - 230))}); setOpenMenu('ctx');
+  function openContext(x: number, y: number, folder?: FolderCardContext) {
+    setCtxPos({x: Math.max(8, Math.min(x, window.innerWidth - 268)), y: Math.max(8, Math.min(y, window.innerHeight - 230)), folder});
+    setOpenMenu('ctx');
   }
   function copySelection(ids: string[]) {
     if (!ids.length) return;
@@ -810,7 +835,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
             {!['all', 'root'].includes(folderId) && <>
               {menuItem('重命名文件夹…', () => setFolderAction({kind: 'rename-folder', folderId, label: folderName}), {disabled: dirDisabled || dirReserved})}
               {menuItem('移动文件夹…', () => setFolderAction({kind: 'move-folder', folderId, label: folderName}), {disabled: dirDisabled || dirReserved})}
-              {menuItem('删除文件夹…', () => setFolderAction({kind: 'delete-folder', folderId, label: folderName}), {disabled: dirDisabled || dirReserved, danger: true})}
+              {currentFolder && deleteFolderItem(currentFolder)}
               {dirReserved && <p className="pv-menu-note">「成片」是这一集的保留文件夹，不能改名、移动或删除；里面的视频照常管理。</p>}
               {dirBlocked && <p className="pv-menu-note">该文件夹或其子目录正在接收视频，等原导入结束后再操作。</p>}
               <hr/>
@@ -960,8 +985,9 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         </aside>}
       </div>
     </div>
-    {openMenu === 'ctx' && ctxPos && actionTargets.length > 0 && <div data-pv-menu-wrap="ctx" className="pv-context-host" style={{left: ctxPos.x, top: ctxPos.y}}>
-      <div className="pv-menu pv-context-menu" role="menu" aria-label="视频操作" data-pv-menu="ctx" onKeyDown={e => menuKeys(e, 'ctx')}>
+    {openMenu === 'ctx' && ctxPos && (ctxPos.folder ? contextFolder : actionTargets.length > 0) && <div data-pv-menu-wrap="ctx" className="pv-context-host" style={{left: ctxPos.x, top: ctxPos.y}}>
+      <div className="pv-menu pv-context-menu" role="menu" tabIndex={-1} aria-label={contextFolder ? '文件夹操作' : '视频操作'} data-pv-menu="ctx" onKeyDown={e => menuKeys(e, 'ctx')}>
+        {contextFolder ? deleteFolderItem(contextFolder, ctxPos.folder?.trigger) : <>
         {menuItem(`复制 ${actionTargets.length} 个视频文件`, () => copySelection(actionTargets), {disabled: !!copyDisabledReason || desktopBlocked, hint: copyDisabledReason ? '不可用' : shortcut('mod', 'C')})}
         {menuItem(actionTargets.length > 1 ? `${words.reveal} ${actionTargets.length} 个` : words.reveal, () => revealSelection(actionTargets), {disabled: !!revealDisabledReason || desktopBlocked || locked})}
         {actionTargets.length === 1 && <>
@@ -974,6 +1000,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         {actionTargets.length > 1 && actionTargets.some(id => !videos.find(v => v.id === id)?.inRejectArea) && <><hr/>{menuItem(`移动 ${actionTargets.length} 个到…`, () => moveVideosTo(actionTargets), {disabled: locked || readOnly, hint: operationPending ? '上一笔完成后可用' : undefined})}</>}
         {actionTargets.some(id => !videos.find(v => v.id === id)?.inRejectArea) && <><hr/>{menuItem(actionTargets.length > 1 ? `标记 ${actionTargets.length} 个为废片…` : '标记为废片…', () => markReject(actionTargets), {disabled: rejectBlocked, hint: '会先核对影响'})}</>}
         {(copyDisabledReason || revealDisabledReason) && <p className="pv-menu-note">{copyDisabledReason || revealDisabledReason}</p>}
+        </>}
       </div>
     </div>}
     {expandedVideo && <MediaViewer label="项目原视频预览" initialTime={initialPosition(expandedVideo)} onPosition={seconds => rememberPosition(expandedVideo, seconds)} target={{
@@ -1052,7 +1079,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
     </Modal>}
     {active && contentChange.video && contentChange.visible && <ContentChangeDialog ctl={contentChange} writeBlocked={locked || protectionBlocked} onStoryboard={onStoryboard}/>}
     {active && reject.mode && reject.visible && <RejectDialog ctl={reject} allFolders={folders}/>}
-    <FolderOperations action={folderAction} active={active} folders={folders} projectId={projectId} request={request} canTrash={!!collection?.canTrash} readOnly={readOnly} folderBlocked={folderBlocked} excludeTargets={rejectSet} onClose={() => setFolderAction(null)} onComplete={receipt => {if (receipt?.status === 'ready' && folderAction?.kind === 'delete-folder') navigateFolder('root'); else { if (receipt?.status === 'ready' && folderAction?.kind === 'move-videos') applyPick([]); void refresh(); }}} onPending={setOperationPending}
+    <FolderOperations action={folderAction} active={active} folders={folders} projectId={projectId} request={request} canTrash={!!collection?.canTrash} readOnly={readOnly} folderBlocked={folderBlocked} excludeTargets={rejectSet} onClose={() => setFolderAction(null)} onComplete={receipt => {if (receipt?.status === 'ready' && folderAction?.kind === 'delete-folder' && folderAction.folderId === folderRef.current) navigateFolder('root'); else { if (receipt?.status === 'ready' && folderAction?.kind === 'move-videos') applyPick([]); void refresh(); }}} onPending={setOperationPending}
       rolesRevision={roles?.revision} onOpenFolder={id => navigateFolder(id)}/>
     {active && confirmation && <Modal title="重新定位视频" locked={locked} onClose={() => setConfirmation(null)}>
       <p>项目：<strong>{projectName}</strong> · {confirmation.video.name}</p>
