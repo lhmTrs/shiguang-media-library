@@ -19,7 +19,7 @@ async function clip(name, color) {
 }
 const socket = net.createServer(); await new Promise(r => socket.listen(0, '127.0.0.1', r)); const port = socket.address().port; await new Promise(r => socket.close(r)); const origin = 'http://127.0.0.1:' + port;
 let logs = '', browser, page, cookie, token, passed = false; const checks = [], errors = [];
-const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal_item'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', SHIGUANG_AUDIO_ANALYSIS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal_item'), MEDIA_PERSONAL_VIDEO_DIR: path.join(temp, 'personal_video'), MEDIA_UPDREAM_QUEUE_DIR: path.join(temp, 'no-queue'), CODEX_HOME: path.join(temp, 'codex'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', SHIGUANG_AUDIO_ANALYSIS: '0', MEDIA_CODEX_AUTOCONNECT: '0', MEDIA_DISABLE_DESKTOP_NATIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 child.stdout.on('data', b => logs += b); child.stderr.on('data', b => logs += b); const exited = new Promise(r => child.once('exit', r));
 async function api(p, body, method) {
   const binary = Buffer.isBuffer(body);
@@ -130,6 +130,49 @@ try {
     assert.ok((await api(pv('?folderId=all'))).folders.some(f => f.id === f1id), '未确认不应删除');
   });
 
+  await check('右键文件夹卡片：完整路径区分同名目录，取消无删除，确认只删除目标子目录', async () => {
+    await api(pv('/folders'), { requestId: crypto.randomUUID(), parentId: 'root', name: '补拍' });
+    const before = (await api(pv('?folderId=all'))).folders;
+    const rootCopy = before.find(f => f.parentId === 'root' && f.name === '补拍');
+    const nested = before.find(f => f.parentId === f1id && f.name === '补拍');
+    assert.ok(rootCopy && nested && rootCopy.id !== nested.id);
+    const nestedCard = work().getByRole('button', { name: '打开文件夹：补拍', exact: true });
+    const currentDir = work().getByRole('button', { name: '当前目录', exact: true });
+    await expect(nestedCard).toBeVisible();
+    await nestedCard.click();
+    await expect(currentDir).toHaveAttribute('title', '管理“第一场 / 补拍”');
+    await chip('第一场').click();
+    await nestedCard.press('Shift+F10');
+    const contextMenu = page.getByRole('menu', { name: '文件夹操作' });
+    const deleteItem = contextMenu.getByRole('menuitem', { name: '删除文件夹…', exact: true });
+    await expect(deleteItem).toBeFocused();
+    await page.keyboard.press('Escape'); await expect(contextMenu).toHaveCount(0); await expect(nestedCard).toBeFocused();
+    const deleteDialog = page.getByRole('dialog', { name: '删除文件夹', exact: true });
+    await nestedCard.click({ button: 'right' });
+    await expect(currentDir).toHaveAttribute('title', '管理“第一场”');
+    await expect(deleteDialog).toHaveCount(0);
+    await deleteItem.click();
+    await expect(deleteDialog.getByText('项目根目录 / 第一场 / 补拍', { exact: true })).toBeVisible();
+    await expect(deleteDialog.getByLabel('删除方式')).toHaveValue('contents-to-root');
+    await expect(deleteDialog.getByLabel('删除方式').locator('option[value=trash]')).toHaveText(/整个文件夹与全部内容移到/);
+    await expect(deleteDialog.getByRole('button', { name: /^确认执行/ })).toHaveCount(0);
+    await deleteDialog.getByRole('button', { name: '核对操作影响' }).click();
+    await expect(deleteDialog.getByRole('button', { name: '确认执行', exact: true })).toBeEnabled();
+    await deleteDialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(deleteDialog).toHaveCount(0); await expect(nestedCard).toBeFocused();
+    assert.ok((await api(pv('?folderId=all'))).folders.some(f => f.id === nested.id));
+
+    await nestedCard.click({ button: 'right' }); await deleteItem.click();
+    await deleteDialog.getByRole('button', { name: '核对操作影响' }).click();
+    await deleteDialog.getByRole('button', { name: '确认执行', exact: true }).click();
+    await expect(deleteDialog.getByRole('button', { name: '返回列表', exact: true })).toBeVisible();
+    await expect.poll(async () => (await api(pv('?folderId=all'))).folders.some(f => f.id === nested.id)).toBe(false);
+    assert.ok((await api(pv('?folderId=all'))).folders.some(f => f.id === rootCopy.id));
+    await deleteDialog.getByRole('button', { name: '返回列表', exact: true }).click();
+    await expect(currentDir).toHaveAttribute('title', '管理“第一场”');
+    await expect(nestedCard).toHaveCount(0);
+  });
+
   await check('导入：两步确认后保存到当前目录；同名需选择，覆盖须勾选确认', async () => {
     await chip('项目根目录').click(); await work().getByRole('button', { name: '导入视频' }).click();
     await page.locator('.pv-session:not([hidden]) input[type=file]').setInputFiles(extra);
@@ -201,6 +244,20 @@ try {
     await card('灶房夜景.mp4').click(); await expect(detail()).toBeVisible();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await detail().getByRole('button', { name: '关闭详情' }).click(); await expect(detail()).toHaveCount(0);
+  });
+
+  await check('成片保留文件夹：右键删除不可用，Esc 关闭菜单并归还焦点', async () => {
+    const { folderRoles } = await api(pv('?folderId=all'));
+    const requestId = crypto.randomUUID();
+    await api(pv('/folders/final/ensure'), { requestId, expectedRolesRevision: folderRoles.revision });
+    await expect.poll(async () => (await api(pv('/operations/' + requestId))).status).toBe('completed');
+    await chip('项目根目录').click();
+    const finalCard = work().getByRole('button', { name: '打开文件夹：成片', exact: true });
+    const contextMenu = page.getByRole('menu', { name: '文件夹操作' });
+    await finalCard.click({ button: 'right' });
+    await expect(contextMenu.getByRole('menuitem', { name: /删除文件夹/ })).toBeDisabled();
+    await expect(contextMenu).toContainText('成片保留文件夹不能删除');
+    await page.keyboard.press('Escape'); await expect(contextMenu).toHaveCount(0); await expect(finalCard).toBeFocused();
   });
 
   assert.deepEqual(errors, [], '页面不应出现脚本错误');

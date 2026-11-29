@@ -9,11 +9,12 @@ import './project-videos.css';
 type FolderBrowserProps = {
   folders: VideoFolder[]; current: FolderView; breadcrumbs?: VideoFolder[]; projectId: string;
   onNavigate: (id: FolderView) => void; onMoveVideo?: (videoIds: string[], folderId: string) => void;
+  onCardMenu?: (id: string, x: number, y: number, trigger: HTMLButtonElement) => void;
   /** 暂时不能移动的原因（例如上一笔移动还没完成）：仍接受拖放，卡片上说明原因，放下时由宿主提示。 */
   moveBlockedReason?: string;
 };
 
-export function FolderBrowser({folders, current, breadcrumbs, projectId, onNavigate, onMoveVideo, moveBlockedReason, part = 'all'}: FolderBrowserProps & {part?: 'all' | 'tree' | 'breadcrumbs' | 'subfolders' | 'cards'}) {
+export function FolderBrowser({folders, current, breadcrumbs, projectId, onNavigate, onMoveVideo, onCardMenu, moveBlockedReason, part = 'all'}: FolderBrowserProps & {part?: 'all' | 'tree' | 'breadcrumbs' | 'subfolders' | 'cards'}) {
   const trail = breadcrumbs || folderTrail(folders, current);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [fileDropTarget, setFileDropTarget] = useState<string | null>(null);
@@ -56,7 +57,17 @@ export function FolderBrowser({folders, current, breadcrumbs, projectId, onNavig
   const subfolders = <div className="pv-subfolders" aria-label="当前层子文件夹">{children.map(f => <button type="button" key={f.id} onClick={() => onNavigate(f.id)} {...(f.available ? drop(f.id) : {})}><Folder size={18}/><span title={f.path || f.name}>{f.name}</span>{!f.available && <small>目录不可用</small>}</button>)}</div>;
   if (part === 'cards') return <>{children.map(f => <div className="pv-card-entry pv-folder-entry" key={f.id}>
     <button type="button" className={`pv-card pv-folder-card${!f.available ? ' pv-folder-unavailable' : ''}${f.available && onMoveVideo && dropTarget === f.id ? ' pv-folder-drop-target' : ''}`}
-      aria-label={`打开文件夹：${f.name}`} title={`项目根目录 / ${f.path || f.name}`} onClick={() => onNavigate(f.id)} {...cardDrop(f)}>
+      aria-label={`打开文件夹：${f.name}`} aria-haspopup={onCardMenu ? 'menu' : undefined}
+      title={`项目根目录 / ${folderTrail(folders, f.id).map(folder => folder.name).join(' / ')}`}
+      onClick={() => onNavigate(f.id)}
+      onContextMenu={onCardMenu && (e => { e.preventDefault(); onCardMenu(f.id, e.clientX, e.clientY, e.currentTarget); })}
+      onKeyDown={onCardMenu && (e => {
+        if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onCardMenu(f.id, rect.left + 24, rect.top + 24, e.currentTarget);
+      })}
+      {...cardDrop(f)}>
       <FolderVisual folder={f}/>
       <span className="pv-card-body"><strong title={f.name}>{f.name}</strong>
         {/* 已知视频数时第二行写数量（含子文件夹）；旧后端没有这个字段时照旧写位置 */}
