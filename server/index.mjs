@@ -361,6 +361,8 @@ for (const a of lib.db
 const storyboard = createStoryboardModule({ dataDir, lib, projectAssets });
 const storyboardGeneration = await createStoryboardGeneration({lib,storyboards:storyboard.store,codex:codexService,projects});
 const storyboardVideo=createStoryboardVideo({lib,storyboards:storyboard.store,sendMedia,instanceId:()=>mysqlStorage.sourceId,installFresh:false});
+const probeTool = await storyboardVideo.media.initializeProbe();
+if (!probeTool.ok) console.error('[视频探测] ' + probeTool.message);
 const projectVideos=new ProjectVideos(storyboardVideo.store,{directory:path.join(process.env.MEDIA_PERSONAL_ITEM_DIR || path.join(project,'personal_item'),'video'),onRootAdded:async()=>{await reconcileWatcher?.refresh();},withActivity:fn=>uploadHost.track(fn)});
 const projectAssetDesktop=new ProjectAssetDesktopActions(projectAssets,projectVideos.desktopNative,{
   withActivity:fn=>uploadHost.track(fn),
@@ -469,6 +471,7 @@ app.get("/api/session", (req, res) => {
     instanceId: mysqlStorage.sourceId,
     app: "shiguang-local-media",
     platform:process.platform,
+    probeTool,
   });
 });
 // This local discovery document carries project identity and API instructions.
