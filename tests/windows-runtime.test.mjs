@@ -60,7 +60,10 @@ async function startOwned(t,base){
  return{data,record,origin,identity,headers,call,readReceipt,exited,output:()=>output};
 }
 test('Windows actual application: private identity, denied commands, 202 is not closure, real HTTP/DB drain receipt and restart readback',{skip:process.platform!=='win32',timeout:90000},async t=>{
- const base=await temporary(t),app=await startOwned(t,base);assert.equal(app.identity.platform,'win32');assert.ok(!('runId' in app.identity));assert.deepEqual(Object.keys(app.identity).sort(),['app','folderPickerAvailable','instanceId','platform','token','trashAvailable'].sort());
+ const base=await temporary(t),app=await startOwned(t,base);assert.equal(app.identity.platform,'win32');assert.ok(!('runId' in app.identity));assert.deepEqual(Object.keys(app.identity).sort(),['app','folderPickerAvailable','instanceId','platform','probeTool','token','trashAvailable'].sort());
+ assert.equal(app.identity.probeTool.ok,true,JSON.stringify(app.identity.probeTool));
+ assert.ok(path.isAbsolute(app.identity.probeTool.path));
+ assert.ok(app.identity.probeTool.version);
  assert.equal((await fetch(app.origin+'/api/application/identity')).status,401);
  const cliEnv={...process.env,MEDIA_DATA_DIR:app.data},launcher=await promisify(execFile)(process.execPath,[path.resolve('scripts/launch.mjs')],{env:cliEnv,timeout:5000,windowsHide:true});assert.equal(launcher.stdout.trim(),app.origin);
  const doctor=JSON.parse((await promisify(execFile)(process.execPath,[path.resolve('scripts/doctor.mjs'),'--json'],{env:cliEnv,timeout:15000,windowsHide:true})).stdout);assert.deepEqual(doctor.runtimeIdentity,{state:'matched',libraryId:app.record.instanceId,runId:app.record.runId});
