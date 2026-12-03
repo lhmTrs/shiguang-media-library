@@ -7,8 +7,10 @@ import {VideoMedia} from '../server/storyboard-video/media.mjs';
 
 test('missing explicit video tool keeps stable business code and a safe actionable cause',async()=>{
  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'sg-probe-cause-'))),file=path.join(dir,'synthetic.mp4');await fs.writeFile(file,'synthetic video');
- const media=new VideoMedia({command:path.join(dir,'private-name-missing-probe')});
- try{await assert.rejects(media.probe(file),e=>{assert.equal(e.code,'PROBE_UNAVAILABLE');assert.equal(e.diagnostic?.causeCode,'ENOENT');assert.equal(e.diagnostic?.reason,'missing_tool');assert.ok(!JSON.stringify(e.diagnostic).includes(dir));return true;});}
+ const executable=path.join(dir,'private-name-missing-probe');
+ const native=await fs.realpath(executable).catch(error=>error);
+ const media=new VideoMedia({command:executable});
+ try{await assert.rejects(media.probe(file),e=>{assert.equal(e.code,'PROBE_UNAVAILABLE');assert.equal(e.diagnostic?.causeCode,'ENOENT');assert.equal(e.diagnostic?.reason,'missing_tool');assert.equal(e.diagnostic.errno,native.errno);assert.equal(e.diagnostic.syscall,native.syscall);assert.ok(!JSON.stringify(e.diagnostic).includes(dir));return true;});}
  finally{await media.close();assert.equal(media.handles.size,0);assert.equal(media.children.size,0);}
 });
 

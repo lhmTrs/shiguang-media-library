@@ -35,12 +35,16 @@ export async function resolveVideoProbe({command='ffprobe',explicit=false,env=pr
  const directories=String(env.PATH||'').split(delimiter).filter(p=>path.isAbsolute(p)).slice(0,256);
  const names=platform==='win32'&&!path.extname(command)?[command+'.exe']:[command];
  const candidates=isPath?[command]:[...(!explicit&&command==='ffprobe'?defaults:[]),...directories.flatMap(dir=>names.map(name=>path.join(dir,name)))];
- let significant;
+ let significant,missing;
  for(const candidate of [...new Set(candidates)]){
   try{const real=await fs.realpath(candidate),st=await fs.stat(real);if(!st.isFile())throw Object.assign(Error(),{code:'EACCES',syscall:'stat'});await fs.access(real,platform==='win32'?constants.F_OK:constants.X_OK);return {command:real};}
-  catch(e){if(!['ENOENT','ENOTDIR'].includes(e.code)){significant=e;if(isPath)break;}}
+  catch(e){
+   if(isPath)throw probeFailure(e,'resolve');
+   if(['ENOENT','ENOTDIR'].includes(e.code))missing??=e;
+   else significant??=e;
+  }
  }
- throw probeFailure(significant||{code:'ENOENT',syscall:'access'},'resolve');
+ throw probeFailure(significant??missing??{code:'ENOENT'},'resolve');
 }
 
 export async function checkVideoProbe(options) {

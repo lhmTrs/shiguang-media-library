@@ -16,7 +16,8 @@ export function mediaCommand(name,{env=process.env,platform=process.platform,def
  const searchPath=directories.flatMap(d=>names.map(n=>path.join(d,n)));
  const known=configured===undefined?(defaults??[path.join(bundled,name+'.exe')]):[];
  const candidates=isPath?[command]:knownBeforePath?[...known,...searchPath]:[...searchPath,...known];
- let significant;
- for(const candidate of [...new Set(candidates)])try{const real=fs.realpathSync(candidate);if(!/\.exe$/i.test(real)||!fs.statSync(real).isFile())throw Object.assign(Error(),{code:'EACCES'});return real;}catch(e){if(!['ENOENT','ENOTDIR'].includes(e.code))significant=e;}
- throw Object.assign(Error('未找到可用 '+name+'，请在 doctor 中核对原生工具配置'),{code:significant?.code??'ENOENT'});
+ let significant,missing;
+ for(const candidate of [...new Set(candidates)])try{const real=fs.realpathSync(candidate);if(!/\.exe$/i.test(real)||!fs.statSync(real).isFile())throw Object.assign(Error(),{code:'EACCES'});return real;}catch(e){if(['ENOENT','ENOTDIR'].includes(e.code))missing??=e;else significant??=e;}
+ const cause=significant??missing;
+ throw Object.assign(Error('未找到可用 '+name+'，请在 doctor 中核对原生工具配置'),{code:cause?.code??'ENOENT',errno:cause?.errno,syscall:cause?.syscall});
 }

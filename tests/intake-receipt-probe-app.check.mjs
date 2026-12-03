@@ -26,7 +26,10 @@ try{
  assert.equal(probeTool.ok,false);
  assert.equal(probeTool.path,null);
  assert.equal(probeTool.version,null);
+ const missingProbe=await fs.realpath(path.join(root,'missing-private-probe')).catch(error=>error);
  assert.equal(probeTool.diagnostic.causeCode,'ENOENT');
+ assert.equal(probeTool.diagnostic.errno,missingProbe.errno);
+ assert.equal(probeTool.diagnostic.syscall,missingProbe.syscall);
  assert.match(probeTool.message,/请安装 ffprobe 或配置 MEDIA_STORYBOARD_FFPROBE/);
  assert.match(logs,/\[视频探测\].*MEDIA_STORYBOARD_FFPROBE/);
  const project=await api('/projects',{name:'合成收纳诊断'}),photo=path.join(root,'owned.png'),video=path.join(root,'owned.mp4');
