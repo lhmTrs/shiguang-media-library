@@ -25,7 +25,9 @@ test('frames count from 0; ranges include start and exclude end', () => {
   assert.equal(frameAt(cfr, 15.625), 375, 'the exact start timestamp belongs to that frame');
   assert.equal(frameAt(cfr, 15.6249999999), 375, 'float noise below a microsecond does not drop a frame');
   assert.equal(frameAt(cfr, 15.62), 374);
-  assert.equal(frameAt(cfr, 22.08), 528, 'time past the picture clamps to the last frame');
+  assert.equal(frameAt(cfr, 22.08), -1, 'audio tail after the picture has no current frame (errata 11)');
+  assert.equal(frameAt(cfr, 529 / 24), -1, 'the picture end is a sentinel, not a frame');
+  assert.equal(frameAt(cfr, 529 / 24 - 0.001), 528);
   assert.equal(frameAt(cfr, -0.1), -1);
   assert.equal(frameEnd(cfr, 457), frameStart(cfr, 458));
 });

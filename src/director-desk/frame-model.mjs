@@ -51,10 +51,14 @@ export function frameMid(timeline, n) {
   return Number.isFinite(start) && Number.isFinite(end) ? (start + end) / 2 : NaN;
 }
 
-/** 画面时间 → 帧号：起点不晚于该时间的最后一帧。早于第一帧返回 -1，晚于画面结束返回最后一帧。 */
+/**
+ * 画面时间 → 帧号：起点不晚于该时间的最后一帧。早于第一帧、等于或晚于画面终点（含视频轨结束后的音频尾部）都返回 -1：
+ * 画面区间是 [0, videoEnd)，终点是结束哨兵，不映到末帧（勘误第 11 条）。要定位到末帧请用 clampFrame。
+ */
 export function frameAt(timeline, seconds) {
   if (!timeline || !finite(seconds)) return -1;
   const t = seconds + TIME_EPSILON;
+  if (seconds >= videoEnd(timeline) - TIME_EPSILON) return -1;
   if (timeline.mode === 'cfr') {
     if (t < timeline.startTime) return -1;
     const n = Math.floor((t - timeline.startTime) * timeline.fpsNum / timeline.fpsDen);
@@ -70,6 +74,7 @@ export function frameAt(timeline, seconds) {
 /** 起点不早于该时间的第一帧（计划秒数换算镜头边界用）；超出画面返回帧数。 */
 export function firstFrameFrom(timeline, seconds) {
   if (!timeline || !finite(seconds)) return -1;
+  if (seconds >= videoEnd(timeline) - TIME_EPSILON) return timeline.frameCount;
   const n = frameAt(timeline, seconds);
   if (n < 0) return 0;
   return frameStart(timeline, n) >= seconds - TIME_EPSILON ? n : Math.min(n + 1, timeline.frameCount);
@@ -112,15 +117,33 @@ export function resolveSegments(timeline, segments) {
   return out;
 }
 
-/** 当前位置所在的段落序号；落在空隙或未知返回 -1。有帧时按帧判断，否则按时间。 */
-export function segmentIndexAt(resolved, frame, seconds) {
+/** 当前位置命中的全部段落序号（按计划估算时段落可能重叠）。有帧时按帧判断，否则按时间；左闭右开。 */
+export function segmentsAt(resolved, frame, seconds) {
+  const hits = [];
   for (let i = 0; i < resolved.length; i++) {
     const s = resolved[i];
     if (Number.isInteger(frame) && frame >= 0 && s.startFrame !== null) {
-      if (frame >= s.startFrame && frame < s.endFrame) return i;
-    } else if (finite(seconds) && finite(s.startTime) && seconds + TIME_EPSILON >= s.startTime && seconds + TIME_EPSILON < s.endTime) return i;
+      if (frame >= s.startFrame && frame < s.endFrame) hits.push(i);
+    } else if (finite(seconds) && finite(s.startTime) && seconds + TIME_EPSILON >= s.startTime && seconds + TIME_EPSILON < s.endTime) hits.push(i);
   }
-  return -1;
+  return hits;
+}
+
+/**
+ * 当前位置唯一所在的段落序号；落在空隙（unmapped）或多段重叠（ambiguous）都返回 -1，
+ * 不选第一个当“当前镜”，也不据此给打点归镜（勘误第 14 条）。
+ */
+export function segmentIndexAt(resolved, frame, seconds) {
+  const hits = segmentsAt(resolved, frame, seconds);
+  return hits.length === 1 ? hits[0] : -1;
+}
+
+/** 位置归属：estimated（唯一估算段）/ corrected（唯一已校正段）/ ambiguous / unmapped。 */
+export function resolutionAt(resolved, frame, seconds) {
+  const hits = segmentsAt(resolved, frame, seconds);
+  if (hits.length > 1) return {state: 'ambiguous', indices: hits};
+  if (!hits.length) return {state: 'unmapped', indices: []};
+  return {state: resolved[hits[0]].estimated ? 'estimated' : 'corrected', indices: hits};
 }
 
 /**

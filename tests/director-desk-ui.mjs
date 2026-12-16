@@ -306,61 +306,91 @@ try {
   const openDeskFromMenu = async name => { await card(name).click({ button: 'right' }); await page.getByRole('menuitem', { name: /分镜对照/ }).click(); await expect(desk()).toBeVisible(); };
   const leaveDesk = async () => { await desk().getByRole('button', { name: '返回生成视频' }).click(); await expect(desk()).toHaveCount(0); if (await preview().count()) await preview().getByRole('button', { name: '关闭媒体预览' }).click(); };
 
-  await check('合同 v0.2 第一批形态：先核对身份，原文不等帧表；镜条按片内计划估算；意见未接入；打点未保存且留齐补存字段', async () => {
+  await check('合同 v0.2 第一批形态：先核对身份，原文不等帧表；镜条按片内计划估算；意见未接入；打点未保存、留齐补存字段并提示关标签会丢', async () => {
     await page.evaluate(() => { localStorage.setItem('shiguang.directorDesk.fixture', '1'); });
-    await page.goto(origin + '/#/project-videos'); await page.reload(); await expect(work()).toBeVisible(); // 只改 # 不会重新加载，开关要重新加载才生效 await selectProjectInBar(page, projectId);
+    // 只改 # 不会重新加载，开关要重新加载才生效
+    await page.goto(origin + '/#/project-videos'); await page.reload(); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
     await work().getByRole('button', { name: '第一场', exact: true }).click(); await expect(card('导演台样片_恒定24')).toHaveCount(1);
     await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { prepareDelayMs: 1500, timingDelayMs: 4000 }; });
     await openDeskFromMenu('导演台样片_恒定24');
     await expect(desk().getByText('正在核对', { exact: true })).toBeVisible();
-    await expect(desk().getByText('当前文件 · 非钉住的历史版本')).toBeVisible();
+    await expect(desk().getByText('只看片 · 不是钉住的版本')).toBeVisible();
+    await expect(desk().getByTestId('dd-precision')).toHaveText('仅时间／帧未核准');
     await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toBeVisible({ timeout: 5000 });
-    await expect(desk().getByText('帧表核对中，先只显示时间')).toBeVisible();
+    await expect(desk().getByText('只看片 · 不是钉住的版本')).toHaveCount(0);
+    await expect(desk().getByText('帧表核对中')).toBeVisible();
     await expect(frameLabel()).toHaveCount(0);
     await expect(desk().getByRole('region', { name: '原分镜' })).toContainText('事后补录');
     await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('下一批接入');
+    await expect(desk().locator('.dd-notice', { hasText: '实片切点校正在下一批接入' })).toBeVisible();
     const strip = desk().getByRole('navigation', { name: '镜条' });
     await expect(strip.getByRole('button')).toHaveCount(8);
     await expect(strip.locator('.dd-tag', { hasText: '按计划估算' })).toHaveCount(8);
-    await desk().locator('.dd-refs summary').click();
-    await expect(desk().locator('.dd-refs img')).toHaveCount(2);
-    await expect(desk().locator('.dd-refs')).toContainText('不符'); await expect(desk().locator('.dd-refs')).toContainText('缺失');
+    const refs = desk().locator('.dd-refs').filter({ hasText: '参考图 · 按当次顺序' });
+    await refs.locator('summary').click();
+    await expect(refs.locator('img')).toHaveCount(2);
+    await expect(refs.locator('li[data-state=rejected]')).toHaveCount(1);
+    await expect(refs).toContainText('读不到'); await expect(refs).toContainText('不符'); await expect(refs).toContainText('缺失');
+    await expect(desk().getByRole('note')).toContainText('关闭标签页会丢失未保存的点');
     const before = await desk().getByRole('list', { name: '本次打点' }).getByText('未保存').count();
     await page.keyboard.press('m');
     await expect(frameLabel()).toBeVisible({ timeout: 8000 });
+    await expect(desk().getByTestId('dd-precision')).toHaveText('帧已核准');
     await desk().getByRole('button', { name: '暂停' }).click().catch(() => {});
     await seekFrame(433); await desk().getByRole('button', { name: '打点' }).click(); // 焦点在滑块上时 M 留给输入控件，用按钮打点
     await expect(desk().getByRole('list', { name: '本次打点' }).getByText('未保存')).toHaveCount(before + 2);
-    const stored = (await page.evaluate(id => Object.values(JSON.parse(sessionStorage.getItem('shiguang.reviewMarks.v2:' + id) || '{}')).flatMap(v => v.marks), projectId)).sort((a, b) => a.createdAt - b.createdAt).slice(-2);
+    // 机位图：镜 7（按计划 14.5–18.5 秒，F433 在里面）
+    const maps = desk().locator('.dd-refs').filter({ hasText: '镜 7 机位图' });
+    await maps.locator('summary').click();
+    await expect(maps.locator('img')).toHaveCount(1); await expect(maps).toContainText('不符');
+    const stored = (await page.evaluate(() => JSON.parse(sessionStorage.getItem('shiguang.reviewMarks.v3') || '{"marks":[]}').marks)).sort((a, b) => a.createdAt - b.createdAt).slice(-2);
     const early = stored.find(m => m.observedFrameIndex === null), late = stored.find(m => m.observedFrameIndex === 433);
     assert.ok(early && late, '一条没有帧证据、一条有实际呈现帧');
     for (const m of [early, late]) {
       assert.match(m.clientNoteId, /^[0-9a-f-]{36}$/); assert.equal(m.sourceId, cfrId); assert.equal(m.projectId, projectId);
       assert.equal(typeof m.sourceRevision, 'number'); assert.ok(m.libraryId, '带库身份'); assert.equal(m.saved, false); assert.equal(m.author.kind, 'user');
       assert.ok(m.contentVersionId, '带当次内容版本'); assert.ok(m.preparationOperationId, '带准备操作号');
+      assert.equal(m.captureTime.timeBase.den, '1000000'); assert.equal(m.captureTime.ticks, String(Math.round(m.time * 1e6)));
     }
     assert.equal(early.frameObservation, 'unknown'); assert.equal(early.timingRevision, null);
     assert.equal(late.frameObservation, 'presented'); assert.ok(late.timingRevision);
-    evidence.push(`第一批形态：入口→核对身份（1.5 秒）→原文先显示、帧表 4 秒后到；镜条 8 段全部按计划估算；打点 2 条均未保存，帧证据：帧表到手前 null/unknown，F433 presented`);
+    evidence.push('第一批形态：先只看片、标“仅时间／帧未核准”→ 核对身份（1.5 秒）→ 原文先出、帧表 4 秒后到 → 帧已核准；镜条 8 段都是按计划估算；参考图 2 张显示、1 张读不到、1 张不符、1 张缺失；镜 7 机位图 1 张显示、1 张不符；打点 2 条未保存，按键时刻存成微秒有理数，帧证据一条 null/unknown、一条 F433 presented');
     await leaveDesk();
   });
 
-  await check('审片存储未就绪、内容待核、播放地址钉不住时：视频照常播，原文区如实提示', async () => {
+  await check('只看片的几种情况：存储未就绪、内容待核、钉不住、版本地址读取被拒；原文和帧号都不出现，可重新打开对照', async () => {
+    const watchOnly = async () => {
+      await expect(desk().getByRole('region', { name: '原分镜' })).toHaveCount(0);
+      await expect(frameLabel()).toHaveCount(0);
+      await expect(desk().getByRole('navigation', { name: '镜条' }).getByRole('button')).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => { const v = window.__ddTest.deskVideo(); return !!v && v.readyState >= 1; })).toBe(true);
+    };
     await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { storage: 'unavailable' }; });
     await openDeskFromMenu('导演台样片_变帧率');
-    await expect(desk().getByText('审片存储未就绪')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => { const v = window.__ddTest.deskVideo(); return !!v && v.readyState >= 1; })).toBe(true);
+    await expect(desk().getByText(/审片存储暂不可用或未就绪/)).toBeVisible(); await watchOnly();
     if (shots) await page.screenshot({ path: path.join(shots, '9-forest-导演台-审片存储未就绪.png') });
     await leaveDesk();
     await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { identity: 'changed' }; });
     await openDeskFromMenu('导演台样片_变帧率');
-    await expect(desk().getByText('视频内容和登记时不同，待核')).toBeVisible();
-    await expect(desk().getByRole('region', { name: '原分镜' })).toHaveCount(0);
+    await expect(desk().getByText(/视频内容和登记时不同，待核/)).toBeVisible(); await watchOnly();
     await leaveDesk();
     await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { mediaPinned: false }; });
     await openDeskFromMenu('导演台样片_恒定24');
-    await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toBeVisible();
-    await expect(desk().getByText('当前文件 · 非钉住的历史版本')).toBeVisible();
+    await expect(desk().getByText(/还不能确认播放的就是这一版/)).toBeVisible(); await watchOnly();
+    await expect(desk().getByTestId('dd-precision')).toHaveText('仅时间／帧未核准');
+    await leaveDesk();
+    await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { mediaGetFails: true }; });
+    await openDeskFromMenu('导演台样片_恒定24');
+    await expect(desk().getByText(/真正读取时被拒/)).toBeVisible(); await watchOnly();
+    await expect.poll(() => page.evaluate(() => window.__ddTest.deskVideo()?.currentSrc || '')).toContain('/api/project-videos/');
+    if (shots) await page.screenshot({ path: path.join(shots, '10-forest-导演台-版本地址被拒只看片.png') });
+    await page.keyboard.press('m');
+    const pending = await page.evaluate(() => JSON.parse(sessionStorage.getItem('shiguang.reviewMarks.v3')).marks.at(-1));
+    assert.equal(pending.contentVersionId, null, '只看片时打的点不归到版本'); assert.equal(pending.observedFrameIndex, null);
+    await page.evaluate(() => { window.__shiguangDirectorDeskFixture = {}; });
+    await desk().getByRole('button', { name: '重新打开对照' }).click();
+    await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toBeVisible({ timeout: 8000 });
+    evidence.push('只看片：存储未就绪、内容待核、HEAD 失败、HEAD 成功后读取被拒四种都不出原文、帧号和镜条，视频退回现有地址照常播；读取被拒时打的点不归版本；修好后“重新打开对照”恢复对照');
     await leaveDesk();
     await page.evaluate(() => { delete window.__shiguangDirectorDeskFixture; localStorage.setItem('shiguang.directorDesk.fixture', 'preview'); });
   });
@@ -401,11 +431,11 @@ try {
     await page.setViewportSize({ width: 1440, height: 760 });
   });
 
-  await check('后端未接通时：不显示帧号只显示时间并标「估算」，原文标缺', async () => {
+  await check('后端未接通时：不显示帧号，只显示时间并标「仅时间／帧未核准」，原文标缺', async () => {
     await page.evaluate(() => localStorage.removeItem('shiguang.directorDesk.fixture'));
     await page.goto(`${origin}/?deskProject=${projectId}&deskVideo=${cfrId}&deskTime=18.042#/project-videos`);
     await expect(desk()).toBeVisible();
-    await expect(desk().getByText('估算', { exact: true })).toBeVisible();
+    await expect(desk().getByTestId('dd-precision')).toHaveText('仅时间／帧未核准');
     await expect(frameLabel()).toHaveCount(0);
     await expect(desk().getByText('当次原文还没有来源')).toBeVisible();
     await expect(desk().getByText('合成样例数据')).toHaveCount(0);

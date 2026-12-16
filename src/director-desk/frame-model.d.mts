@@ -18,7 +18,9 @@ export function firstFrameFrom(timeline: Timeline | null, seconds: number): numb
 export function clampFrame(timeline: Timeline | null, n: number): number;
 export function videoEnd(timeline: Timeline | null): number;
 export function resolveSegments(timeline: Timeline | null, segments: RawSegment[]): ResolvedSegment[];
+export function segmentsAt(resolved: ResolvedSegment[], frame: number | null, seconds: number): number[];
 export function segmentIndexAt(resolved: ResolvedSegment[], frame: number | null, seconds: number): number;
+export function resolutionAt(resolved: ResolvedSegment[], frame: number | null, seconds: number): {state: 'estimated' | 'corrected' | 'ambiguous' | 'unmapped'; indices: number[]};
 export function loopShouldWrap(segment: ResolvedSegment | undefined, frame: number, lookahead?: number): boolean;
 export function loopLookahead(timeline: Timeline | null, rate: number, refreshHz?: number): number;
 export function nearestCut(resolved: ResolvedSegment[], frame: number): number;

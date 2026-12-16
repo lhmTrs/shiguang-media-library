@@ -1,6 +1,5 @@
-// 后端接口合同 v0.2（云端后端 2026-12-16 13:47）在前端的镜像：只照第 0 节和各节的大结构写，字段名跟合同走。
-// 正式类型以后由 Codex 放在 shared/，到时把这里换成从 shared/ 引入，转换逻辑在 directorDeskApi.ts。
-// 标“前端假设”的地方合同没有写死，接真接口时先核对。
+// 后端接口合同 v0.2（云端后端 2026-12-16 13:47）在前端的镜像，按 2026-12-16 15:34「20 条勘误」改成冻结后端的真实回包形状。
+// 正式类型以后由 Codex 放在 shared/director-review.d.mts，到时把这里换成从 shared/ 引入；转换逻辑在 desk-adapter.mjs。
 
 /** 有理数：分子分母都是十进制字符串。 */
 export type Ratio = {num: string; den: string};
@@ -26,6 +25,8 @@ export type PreparationStatus = {
   contentVersionId: string | null; timingRevision: string | null;
   error: null | {code: string; message: string};
 };
+/** GET P/requests/:requestId?operation=prepare：202 丢失或轮询超时后按原请求查回执（勘误第 1 条）。 */
+export type RequestReceipt = {operation: string; requestId: string; receipt: PreparationAccepted; recordedAt: number};
 
 /** GET V/timing */
 export type TimingDto = {
@@ -44,23 +45,26 @@ export type TimingDto = {
 export type FramesPage = {timingRevision: string; total: number; offset: number; limit: number;
   items: {frameIndex: number; start: Time; endExclusive: Time; originalPts: string; keyFrame: boolean}[]};
 
+/** 文本块：缺稿是 {state:"missing",text:null,sha256:null}；available 时 text 可以是空串（和缺稿不同）。 */
+export type ReviewText = {state: 'available'; text: string; sha256: string} | {state: 'missing'; text: null; sha256: null};
 export type TextBlock = {text: string | null; sha256: string | null; state: 'available' | 'missing'};
 export type PlannedRange = {start: string; end: string; timeBase: Ratio};
-export type ImageRef = {
-  order: number; role: 'reference' | 'first_frame' | 'last_frame';
-  assetId: string; assetVersionId: string; sha256: string; originalLabel: string;
+/** 机位图引用：没有 order/role，originalLabel 可为 null。只用后端返回的 previewUrl，不自己拼 …/images/:refKey。 */
+export type CameraMapRef = {
+  assetId: string; assetVersionId: string; sha256: string; originalLabel: string | null;
   availability: 'available' | 'missing' | 'mismatch';
-  /** 只用后端返回的地址，不自己拼 …/images/:refKey。 */
   previewUrl: string | null;
 };
+/** 参考图：比机位图多 order（从 1 连续）和 role。 */
+export type ImageRef = CameraMapRef & {order: number; role: 'reference' | 'first_frame' | 'last_frame'};
 export type DesignShotDto = {
   id: string;
   /** 旧分镜 ID 可能是 s-… 字符串，不一定是 UUID。 */
   formalShotId: string | null;
   shotNumber: string; title: string | null; intent: string | null;
-  original: {text: string; sha256: string} | null;
+  original: ReviewText;
   plannedInSource: PlannedRange | null; plannedInClip: PlannedRange | null;
-  cameraMapRefs: ImageRef[];
+  cameraMapRefs: CameraMapRef[];
 };
 export type ByteRange = {startByte: number; endByte: number};
 export type SnapshotDto = {
@@ -72,7 +76,7 @@ export type SnapshotDto = {
   submission: {fullText: string | null; sha256: string | null; state: 'available' | 'missing'; segmentation: {mode: 'verified_ranges' | 'unsegmented'; globalRanges: ByteRange[]; shotRanges: {shotId: string; ranges: ByteRange[]}[]}};
   references: {orderVersion: string; manifestSha256: string; items: ImageRef[]};
   evidence: {origin: 'manual_backfill' | 'provider_receipt'; verifier: Actor; verifiedAt: number | null;
-    claims: {fieldPath: string; state: 'verified' | 'unverified' | 'missing'; basisLabel: string}[]};
+    claims: {fieldPath: string; state: 'verified' | 'unverified' | 'missing'; basisLabel: string | null}[]};
   createdBy: Actor; createdAt: number;
 };
 export type SnapshotSummary = {id: string; revision: number; createdAt: number; createdBy: Actor;
@@ -99,39 +103,30 @@ export type NotesBlock = {
   remaining: {total: number; offset: number; limit: number};
 };
 
-/** GET V/workspace。currentContext 的细节合同没写死，前端只读 state 和 snapshotId（前端假设）。 */
+/** workspace 的当前上下文：总是对象；没有唯一镜时 shot 为 null。快照 ID 从 snapshotSummary.id 取。 */
+export type CurrentContext = {
+  shot: DesignShotDto | null;
+  originalText: ReviewText | null;
+  submission: {mode: 'verified_ranges' | 'unsegmented'; shotText: string | null; fullText: string | null; globalText: string[]};
+  cameraMaps: CameraMapRef[];
+  references: ImageRef[];
+  evidence: SnapshotDto['evidence'] | null;
+  resolution: 'estimated' | 'ambiguous' | 'unmapped';
+};
+/** GET V/workspace。notices 是字符串代码数组（REVIEW_SNAPSHOT_MISSING 等）。 */
 export type WorkspaceDto = {
   contentVersion: {id: string; sha256: string};
   snapshotSummary: SnapshotSummary | null;
   timing: TimingDto;
   mapping: MappingDto;
-  currentContext: null | {state: string; snapshotId: string | null; designShotIds: string[]};
+  currentContext: CurrentContext;
   notes: NotesBlock;
-  notices: {code: string; message: string}[];
+  notices: string[];
 };
 
 /** 第一批固定空态（合同第 0 节）。 */
 export const EMPTY_MAPPING: MappingDto = {id: null, revision: 0, snapshotId: null, timingRevision: null, segments: [], shotCoverage: []};
 export const NOTES_NOT_IMPLEMENTED: NotesBlock = {state: 'not_implemented', current: {items: [], total: 0, complete: true}, remaining: {total: 0, offset: 0, limit: 100}};
 
-/** 统一错误体里的 code（只列前端要分支处理的）。 */
-export type ReviewErrorCode = 'REVIEW_STORAGE_UNAVAILABLE' | 'REVIEW_CONTENT_CHANGED' | 'REVIEW_CONTENT_UNVERIFIED' | 'REVIEW_LIBRARY_CHANGED' | 'REVIEW_FRAME_INDEX_UNAVAILABLE' | 'REVIEW_MEDIA_UNAVAILABLE' | string;
-export class ReviewError extends Error {
-  constructor(readonly status: number, readonly code: ReviewErrorCode, message: string) { super(message); }
-}
-
-/** 有理数时间 → 秒（只用于显示和交给播放器；权威值仍是 Time）。 */
-export function seconds(time: Time | null | undefined): number {
-  if (!time) return NaN;
-  const ticks = Number(time.ticks), num = Number(time.timeBase.num), den = Number(time.timeBase.den);
-  return Number.isFinite(ticks) && num > 0 && den > 0 ? ticks * num / den : NaN;
-}
-export function plannedSeconds(range: PlannedRange | null): {startTime: number; endTime: number} | null {
-  if (!range) return null;
-  const startTime = seconds({ticks: range.start, timeBase: range.timeBase}), endTime = seconds({ticks: range.end, timeBase: range.timeBase});
-  return Number.isFinite(startTime) && Number.isFinite(endTime) && endTime > startTime ? {startTime, endTime} : null;
-}
-/** 秒 → 微秒精度的 Time（本地打点用；按键时刻来自画面时间戳，微秒精度足够）。 */
-export function microTime(value: number): Time {
-  return {ticks: String(Math.max(0, Math.round(value * 1e6))), timeBase: {num: '1', den: '1000000'}};
-}
+/** 统一错误体：{code,message,error,requestId?,details?}。前端保留 HTTP 状态、code、message 和失败的资源（勘误第 19、20 条）。 */
+export type ReviewErrorBody = {code: string; message: string; error?: string; requestId?: string; details?: unknown};

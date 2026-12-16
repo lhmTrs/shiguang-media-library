@@ -26,9 +26,18 @@ type Props = {
   rate: number;
   initial: {frame: number | null; time: number | null; playing: boolean};
   onPosition: (position: PlayerPosition) => void;
+  /** 每个播放地址实际读成功（loadedmetadata）或失败时回报：导演台据此确认“播的就是这一版”（勘误第 5 条）。 */
+  onMedia?: (event: {url: string; state: 'loaded' | 'error'}) => void;
 };
 
 const hasFrameCallback = typeof HTMLVideoElement !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+/** 浏览器能否读到实际呈现的画面时间戳；不能时帧号一律不算核准（勘误第 13 条）。 */
+export const frameCallbackSupported = hasFrameCallback;
+/** 跳转用：时间落在画面终点或音频尾（frameAt 为 -1）时停在最后一帧，早于第一帧时停在第一帧。 */
+function seekFrameFor(t: Timeline, time: number) {
+  const n = frameAt(t, time);
+  return n >= 0 ? n : time >= videoEnd(t) ? t.frameCount - 1 : 0;
+}
 const MARGIN = 0.0005;
 
 function protectedURL(value: string) {
@@ -40,9 +49,12 @@ function protectedURL(value: string) {
  * 帧精度播放器：当前帧一律由 requestVideoFrameCallback 的 mediaTime 推出，不用 timeupdate。
  * 单镜循环和“连看切点”到达范围最后一帧时，先把这一帧画到盖板上再跳回，下一镜的帧即使被解码出来也不会露出。
  */
-export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePlayer({src, poster, label, timeline, loop, rate, initial, onPosition}, ref) {
+export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePlayer({src, poster, label, timeline, loop, rate, initial, onPosition, onMedia}, ref) {
   const video = useRef<HTMLVideoElement>(null), cover = useRef<HTMLCanvasElement>(null);
-  const [failed, setFailed] = useState(false), [ready, setReady] = useState(false), [notice, setNotice] = useState('');
+  const [failedUrl, setFailedUrl] = useState(''), [ready, setReady] = useState(false), [notice, setNotice] = useState('');
+  const mediaReport = useRef(onMedia); mediaReport.current = onMedia;
+  // 换播放地址（现有地址 ⇄ 钉住的版本地址）：记下当时的位置和播放状态，新地址读好后接着放，不重新从头。
+  const lastUrl = useRef<string | null>(null), resume = useRef<{time: number; playing: boolean} | null>(null);
   const pos = useRef<PlayerPosition>({time: 0, frame: null, playing: false, exact: false});
   const report = useRef(onPosition); report.current = onPosition;
   const tl = useRef(timeline); tl.current = timeline;
@@ -52,6 +64,9 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
   // 盖板状态：wrapping 时盖板显示刚画下的最后一帧，直到回到范围起点的那一帧真正呈现。
   const covering = useRef<{until: number | null; untilTime: number} | null>(null);
   const url = protectedURL(src), posterUrl = poster ? protectedURL(poster) : '';
+  const failed = !!url && failedUrl === url;
+  if (lastUrl.current !== null && lastUrl.current !== url) resume.current = {time: pos.current.time, playing: pos.current.playing};
+  lastUrl.current = url;
 
   // 播放被随后的暂停或跳转打断（AbortError）不是失败，不提示。
   const playFailed = (error: unknown) => { if (!(error instanceof DOMException && error.name === 'AbortError')) setNotice('浏览器未能开始播放，请再点一次播放。'); };
@@ -171,7 +186,7 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
   useEffect(() => {
     const element = video.current;
     if (!timeline || !ready || !element || !element.paused) return;
-    seek(frameMid(timeline, clampFrame(timeline, Math.max(0, frameAt(timeline, element.currentTime)))));
+    seek(frameMid(timeline, seekFrameFor(timeline, element.currentTime)));
   }, [timeline, ready, seek]);
   // 换镜或关掉循环：旧盖板作废。
   useEffect(() => { hideCover(); coverReady.current = false; }, [loop?.startFrame, loop?.endFrame, loop?.startTime, loop?.endTime]);
@@ -180,20 +195,23 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
   useEffect(() => () => { const element = video.current; if (element) { element.pause(); element.removeAttribute('src'); element.load(); } }, []);
 
   const onLoaded = () => {
-    const element = video.current!, t = tl.current;
+    const element = video.current!, t = tl.current, again = resume.current;
     element.playbackRate = rateRef.current;
-    const start = t && initial.frame !== null ? frameMid(t, clampFrame(t, initial.frame))
-      : t && initial.time !== null ? frameMid(t, clampFrame(t, Math.max(0, frameAt(t, initial.time))))
-      : initial.time ?? 0;
+    resume.current = null;
+    const from = again ? {frame: null, time: again.time, playing: again.playing} : initial;
+    const start = t && from.frame !== null ? frameMid(t, clampFrame(t, from.frame))
+      : t && from.time !== null ? frameMid(t, seekFrameFor(t, from.time))
+      : from.time ?? 0;
     seek(start); setReady(true);
     if (!hasFrameCallback) emit({time: start, frame: null, exact: false});
-    if (initial.playing) handle.play();
+    if (from.playing) handle.play();
+    mediaReport.current?.({url, state: 'loaded'});
   };
 
   if (!url || failed) return <div className="dd-stage dd-stage-empty" role="alert"><AlertCircle size={28}/><p>{failed ? '浏览器无法播放这条视频，请返回生成视频核对文件。' : '没有可用的受保护视频地址，请返回生成视频刷新资料。'}</p></div>;
   return <div className="dd-stage" data-ready={ready || undefined}>
     <video ref={video} src={url} poster={posterUrl || undefined} playsInline preload="auto" aria-label={label}
-      onLoadedMetadata={onLoaded} onError={() => setFailed(true)}
+      onLoadedMetadata={onLoaded} onError={() => { resume.current = resume.current || {time: pos.current.time, playing: pos.current.playing}; setFailedUrl(url); mediaReport.current?.({url, state: 'error'}); }}
       onPlay={() => emit({playing: true})} onPause={() => emit({playing: false})}
       onSeeked={() => { if (!hasFrameCallback && video.current) emit({time: video.current.currentTime}); }}
       onTimeUpdate={() => { if (!hasFrameCallback && video.current) emit({time: video.current.currentTime, frame: null, exact: false}); }}
@@ -201,6 +219,6 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
     <canvas ref={cover} className="dd-cover" data-visible="false" aria-hidden="true"/>
     {!ready && <p className="dd-stage-note" role="status">正在读取实片…</p>}
     {notice && <p className="dd-stage-note" role="status">{notice}</p>}
-    {!hasFrameCallback && <p className="dd-stage-note dd-stage-warn" role="status">这个浏览器不能逐帧读取画面时间，帧号不显示，时间为估算。</p>}
+    {!hasFrameCallback && <p className="dd-stage-note dd-stage-warn" role="status">这个浏览器不能逐帧读取画面时间：只显示时间，帧未核准。</p>}
   </div>;
 });

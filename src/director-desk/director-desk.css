@@ -58,13 +58,13 @@
 .dd-scrub-cut { position: absolute; top: 0; width: 1px; height: 6px; background: var(--muted); }
 .dd-scrub-mark { position: absolute; top: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--green); }
 
-.dd-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 16px 8px; }
-.dd-readout { display: inline-flex; align-items: baseline; gap: 10px; min-width: 190px; }
+.dd-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 8px 16px 8px; }
+.dd-readout { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
 .dd-readout .dd-timecode { font-size: 16px; font-weight: 600; }
 .dd-readout .dd-frame { font-size: 16px; font-weight: 600; color: var(--green); }
 .dd-readout .dd-frame small { color: var(--muted); font-weight: 400; font-size: 12px; }
-.dd-group { display: inline-flex; align-items: center; gap: 4px; }
-.dd-group button { padding: 6px 8px; }
+.dd-group { display: inline-flex; align-items: center; gap: 3px; }
+.dd-group button { padding: 6px 7px; }
 .dd-desk .dd-play { background: var(--green); border-color: var(--green); color: var(--c-fff); width: 40px; }
 .dd-desk .dd-play:hover:not(:disabled) { color: var(--c-fff); }
 .dd-rate { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
@@ -130,3 +130,9 @@ p.dd-pending { align-items: center; padding: 8px 12px; }
   .dd-left { border-right: 0; border-bottom: 1px solid var(--line); }
   .dd-provenance { display: none; }
 }
+
+/* 勘误后的状态：只看片时的“重新打开对照”、帧表重试、待核点、重叠候选镜 */
+.dd-desk .dd-reopen { margin-top: 8px; color: var(--green); font-weight: 600; }
+.dd-desk .dd-link { padding: 2px 6px; border-color: transparent; background: transparent; color: var(--green); font-size: 12px; text-decoration: underline; }
+.dd-desk .dd-strip-card[data-candidate=true] { border-style: dashed; border-color: var(--dd-warn); }
+.dd-refs li[data-state=rejected] .dd-ref-missing { border-style: solid; }

@@ -561,7 +561,10 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   // 进入时先停掉普通预览再打开导演台，返回时先关导演台再接回预览：任何时刻只有一个播放器出声。
   // 地址栏带视频 ID 和当前帧（帧未核准时带时间），刷新、后退、前进都回到同一位置。
   const deskApi = useMemo(() => createDirectorDeskApi(), []);
-  const reviewMarks = useReviewMarks(projectId);
+  const reviewMarks = useReviewMarks();
+  /** 本地点的位置：库、项目、源；内容版本只有导演台确认播放的就是这一版时才给（勘误第 17 条）。 */
+  const markPlace = (video: ProjectVideo, contentVersionId: string | null) => ({libraryId: libraryId.current ?? null, projectId, sourceId: video.id,
+    contentVersionId, sourceRevision: video.revision, localHint: contentKey(video)});
   const [desk, setDesk] = useState<{video: ProjectVideo; initial: {frame: number | null; time: number | null; playing: boolean}} | null>(null);
   const deskRef = useRef(desk); deskRef.current = desk;
   const deskLive = useRef<PlayerPosition | null>(null), deskUrlAt = useRef(0), deskLookup = useRef('');
@@ -629,8 +632,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
     if (e.key.toLowerCase() !== 'm' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as Element).closest('input, textarea, select')) return;
     const element = previewVideo.current; if (!element) return;
     // 普通预览用原生播放器，读不到核准的实际帧：帧证据一律 null + unknown。
-    e.preventDefault(); reviewMarks.addMark(video.id, contentKey(video), {libraryId: libraryId.current ?? null, sourceRevision: video.revision, time: element.currentTime,
-      observedFrameIndex: null, frameObservation: 'unknown', contentVersionId: null, timingRevision: null, preparationOperationId: null});
+    e.preventDefault(); reviewMarks.addMark({...markPlace(video, null), time: element.currentTime, observedFrameIndex: null, frameObservation: 'unknown', timingRevision: null, preparationOperationId: null});
   };
   const importFrozen = !!taskRef.current || !!sending;
   const editChanged = !!selected && !!draft && JSON.stringify(draft) !== JSON.stringify(editFor(selected));
@@ -1095,7 +1097,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
     {expandedVideo && !desk && <MediaViewer label="项目原视频预览" initialTime={previewStart?.videoId === expandedVideo.id ? previewStart.time : initialPosition(expandedVideo)} onPosition={seconds => rememberPosition(expandedVideo, seconds)}
       autoPlay={previewStart?.videoId === expandedVideo.id ? previewStart.playing : true} videoRef={previewVideo} onKey={e => previewMark(e, expandedVideo)}
       headerActions={<button type="button" className="pv-desk-entry" disabled={!deskReady(expandedVideo)} title="进入分镜导演台：沿用当前画面、播放状态和打点" onClick={() => enterDesk(expandedVideo)}><Clapperboard size={16}/>分镜对照</button>}
-      footerExtra={(() => { const list = reviewMarks.marksFor(expandedVideo.id, contentKey(expandedVideo)); return <span className="pv-review-marks" role="status" aria-live="polite">按 M 打点，播放不停{list.length ? <>；已打 <strong>{list.length}</strong> 处（只存本机，未保存），最近 {formatTime(list[list.length - 1].time)}</> : null}</span>; })()}
+      footerExtra={(() => { const list = reviewMarks.view(markPlace(expandedVideo, null)).current; return <span className="pv-review-marks" role="status" aria-live="polite">按 M 打点，播放不停{list.length ? <>；已打 <strong>{list.length}</strong> 处，最近 {formatTime(list[list.length - 1].time)}（只存本机、未保存，关闭标签页会丢失）</> : null}</span>; })()}
       target={{
       key: [projectId, expandedVideo.id, expandedVideo.revision, expandedVideo.status, expandedVideo.supported].join(':'),
       name: expandedVideo.name || expandedVideo.fileName, kind: 'video', src: expandedVideo.mediaUrl, poster: expandedVideo.thumbnailUrl,
@@ -1107,7 +1109,8 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         : expandedVideo.status !== 'available' ? '原视频当前不可用，请返回详情核对。' : undefined,
     }} onClose={() => { setExpandedId(''); setPreviewStart(null); }} repairLabel="返回详情重新定位" onRepair={() => { requestAnimationFrame(() => relinkButton.current?.focus()); }}/>} 
     {desk && active && <DirectorDesk key={desk.video.id} video={{...desk.video, name: desk.video.name || desk.video.fileName}} api={deskApi} initial={desk.initial}
-      marks={reviewMarks.marksFor(desk.video.id, contentKey(desk.video))} onMark={evidence => reviewMarks.addMark(desk.video.id, contentKey(desk.video), {...evidence, libraryId: libraryId.current ?? null, sourceRevision: desk.video.revision})}
+      marksFor={contentVersionId => reviewMarks.view(markPlace(desk.video, contentVersionId))} storageError={reviewMarks.storageError}
+      onMark={evidence => reviewMarks.addMark({...markPlace(desk.video, evidence.contentVersionId), ...evidence})}
       onPosition={deskMoved} onClose={leaveDesk}/>}
     {bindingVideo && <ShotBindingDialog key={bindingVideo.id} video={bindingVideo} projectId={projectId} projects={projects} api={bindingApi} onSaved={() => void refresh(bindingVideo.id)} onClose={() => setBindingVideoId('')}/>}
     <input className="pv-sr-only" ref={fileInput} type="file" tabIndex={-1} accept="video/*,.mkv,.m2ts,.mts" onChange={e => { if (e.target.files?.length) acceptFiles(e.target.files); e.target.value = ''; }}/>
