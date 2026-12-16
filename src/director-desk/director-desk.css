@@ -1,0 +1,132 @@
+/* 分镜导演台：沿用生成视频页（.pv-*）的主题变量、字号、按钮和间距。
+   只有画面周围压暗；其余区域跟随当前主题。不引入新的色值 token。 */
+.dd-desk {
+  --dd-warn: var(--c-8a6a3a, var(--c-24292c));
+  --dd-bad: var(--c-b94f49);
+  position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  overflow: hidden; color: var(--c-24292c); background: var(--c-f7f9fa); font-size: 13px; line-height: 1.6;
+}
+.dd-desk[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.dd-desk::backdrop { background: var(--c-f7f9fa); }
+.dd-desk *, .dd-desk *::before, .dd-desk *::after { box-sizing: border-box; }
+.dd-desk h2, .dd-desk h3, .dd-desk p { margin: 0; overflow-wrap: anywhere; }
+.dd-desk h2 { font-size: 18px; line-height: 1.4; }
+.dd-desk h3 { font-size: 14px; }
+.dd-desk button, .dd-desk select, .dd-desk input { font: inherit; color: inherit; }
+.dd-desk button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 9px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--c-fff); cursor: pointer; line-height: 1.5;
+}
+.dd-desk button:hover:not(:disabled) { border-color: var(--green); color: var(--green); }
+.dd-desk button:disabled { opacity: .45; cursor: not-allowed; }
+.dd-desk button[aria-pressed=true] { border-color: var(--green); color: var(--green); background: var(--soft); }
+.dd-desk :is(button, input, select, summary):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.dd-desk select { padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--c-fff); }
+.dd-desk pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.8; }
+.dd-desk summary { cursor: pointer; color: var(--green); }
+.dd-muted { color: var(--muted); font-size: 12px; }
+/* 时间码和帧号：等宽数字 */
+.dd-timecode, .dd-frame { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.dd-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 99px; background: var(--soft); color: var(--green); font-size: 11px; white-space: nowrap; flex: none; }
+.dd-tag[data-tone=warn] { background: color-mix(in srgb, var(--dd-warn) 10%, var(--c-fff)); color: var(--dd-warn); }
+.dd-tag[data-tone=bad] { background: color-mix(in srgb, var(--dd-bad) 10%, var(--c-fff)); color: var(--dd-bad); font-weight: 700; }
+
+/* 顶栏 */
+.dd-top { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: var(--c-fff); border-bottom: 1px solid var(--line); min-width: 0; }
+.dd-top .dd-back { font-weight: 600; }
+.dd-title { display: grid; min-width: 0; }
+.dd-title small { color: var(--muted); font-size: 11px; }
+.dd-title strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-readonly { margin-left: auto; padding: 0 8px; height: 22px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.dd-provenance { color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+/* 主体：左实片，右原文 */
+.dd-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); min-height: 0; }
+.dd-left { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--c-fff); }
+.dd-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #000; overflow: hidden; }
+.dd-stage > video, .dd-stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.dd-stage > video { cursor: pointer; }
+.dd-cover { pointer-events: none; visibility: hidden; }
+.dd-cover[data-visible=true] { visibility: visible; }
+.dd-stage-note { position: absolute; top: 10px; left: 10px; z-index: 2; padding: 5px 9px; border-radius: 5px; background: var(--c-fff); color: var(--muted); font-size: 12px; }
+.dd-stage-warn { top: auto; bottom: 10px; color: var(--dd-warn); }
+.dd-stage-empty { flex-direction: column; gap: 10px; color: #d9dedb; padding: 20px; text-align: center; } /* 画面区恒为黑底，文字恒为浅色 */
+
+.dd-scrub { position: relative; padding: 8px 16px 0; }
+.dd-scrub input { width: 100%; margin: 0; accent-color: var(--green); }
+.dd-scrub-marks { position: absolute; left: 24px; right: 24px; top: 4px; height: 6px; pointer-events: none; }
+.dd-scrub-cut { position: absolute; top: 0; width: 1px; height: 6px; background: var(--muted); }
+.dd-scrub-mark { position: absolute; top: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--green); }
+
+.dd-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 16px 8px; }
+.dd-readout { display: inline-flex; align-items: baseline; gap: 10px; min-width: 190px; }
+.dd-readout .dd-timecode { font-size: 16px; font-weight: 600; }
+.dd-readout .dd-frame { font-size: 16px; font-weight: 600; color: var(--green); }
+.dd-readout .dd-frame small { color: var(--muted); font-weight: 400; font-size: 12px; }
+.dd-group { display: inline-flex; align-items: center; gap: 4px; }
+.dd-group button { padding: 6px 8px; }
+.dd-desk .dd-play { background: var(--green); border-color: var(--green); color: var(--c-fff); width: 40px; }
+.dd-desk .dd-play:hover:not(:disabled) { color: var(--c-fff); }
+.dd-rate { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.dd-marks-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 16px 10px; }
+.dd-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.dd-marks button { padding: 2px 8px; font-size: 12px; color: var(--green); }
+
+/* 右栏：当前镜原文、观察 */
+.dd-right { min-height: 0; overflow: auto; padding: 16px 20px 24px; display: grid; align-content: start; gap: 14px; background: var(--c-f7f9fa); }
+.dd-shot-head { display: grid; gap: 6px; }
+.dd-shot-head h2 { display: flex; align-items: baseline; gap: 10px; }
+.dd-shot-head h2 span { font-size: 14px; font-weight: 500; color: var(--muted); }
+.dd-shot-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--muted); font-size: 12px; }
+.dd-shot-range b { color: var(--c-24292c); font-weight: 600; }
+.dd-jumps { display: inline-flex; gap: 6px; }
+.dd-jumps button { padding: 1px 7px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.dd-shot { display: grid; gap: 12px; }
+.dd-shot-sub { color: var(--muted); }
+.dd-intent { padding: 8px 12px; border-left: 3px solid var(--green); background: var(--c-fff); border-radius: 0 6px 6px 0; }
+.dd-intent span { display: block; color: var(--muted); font-size: 11px; }
+.dd-original { padding: 12px 14px; background: var(--c-fff); border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 8px; }
+.dd-original > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dd-missing { display: flex; align-items: baseline; gap: 8px; color: var(--dd-bad); }
+.dd-missing strong { flex: none; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; }
+.dd-pending { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--c-fff); color: var(--dd-warn); }
+.dd-pending p { color: var(--c-24292c); margin-top: 4px; }
+.dd-pending b { color: var(--dd-bad); }
+.dd-shared { padding: 8px 14px; background: var(--c-fff); border: 1px solid var(--line); border-radius: 8px; }
+.dd-shared pre { margin-top: 8px; }
+.dd-notes { display: grid; gap: 8px; }
+.dd-desk .dd-notes-toggle { justify-content: flex-start; border-color: transparent; background: transparent; padding: 4px 0; font-weight: 600; }
+.dd-notes-toggle small { color: var(--muted); font-weight: 400; }
+.dd-rotated { transform: rotate(-90deg); }
+.dd-notes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.dd-notes li { padding: 10px 12px; background: var(--c-fff); border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 6px; }
+.dd-notes li > header { display: flex; align-items: center; gap: 8px; }
+.dd-notes li[data-kind=cause] { border-style: dashed; }
+.dd-desk .dd-note-at { margin-left: auto; padding: 0 7px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+.dd-refs ol { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.dd-refs li { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 10px; align-items: center; }
+.dd-refs li > small { grid-column: 2; }
+.dd-refs img, .dd-ref-missing { width: 96px; height: 54px; border-radius: 4px; object-fit: cover; grid-row: span 2; }
+.dd-ref-missing { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--dd-bad); color: var(--dd-bad); font-size: 12px; font-weight: 700; }
+p.dd-pending { align-items: center; padding: 8px 12px; }
+
+/* 镜条：按实际片段联动 */
+.dd-strip { display: flex; gap: 8px; padding: 10px 20px 12px; overflow-x: auto; background: var(--c-fff); border-top: 1px solid var(--line); }
+.dd-desk .dd-strip-card { flex: 0 0 auto; min-width: 118px; display: grid; justify-items: start; gap: 2px; padding: 7px 10px; text-align: left; border-radius: 8px; }
+.dd-desk .dd-strip-card[aria-current=true] { border: 2px solid var(--green); padding: 6px 9px; background: var(--soft); }
+.dd-strip-no { font-weight: 700; font-size: 13px; }
+.dd-strip-card[aria-current=true] .dd-strip-no { color: var(--green); }
+.dd-strip-label { font-size: 12px; color: var(--muted); }
+.dd-strip-card .dd-timecode { font-size: 11px; color: var(--muted); }
+
+/* 生成视频预览里的打点和入口 */
+.pv-review-marks { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pv-review-marks strong { color: var(--green); font-weight: 600; }
+.media-viewer > header .pv-desk-entry { margin-left: auto; padding: 6px 12px; color: var(--green); font-weight: 600; gap: 6px; }
+
+@media (max-width: 1100px) {
+  .dd-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(260px, 1.2fr) minmax(0, 1fr); }
+  .dd-left { border-right: 0; border-bottom: 1px solid var(--line); }
+  .dd-provenance { display: none; }
+}
