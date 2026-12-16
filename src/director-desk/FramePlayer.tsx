@@ -167,6 +167,12 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
   }, [url, emit]);
 
   useEffect(() => { if (video.current) video.current.playbackRate = rate; }, [rate, ready]);
+  // 帧表比视频晚到（合同 v0.2：第二步单独请求）：暂停中不会有新画面回调，主动定位到当前帧中点，读出实际呈现帧。
+  useEffect(() => {
+    const element = video.current;
+    if (!timeline || !ready || !element || !element.paused) return;
+    seek(frameMid(timeline, clampFrame(timeline, Math.max(0, frameAt(timeline, element.currentTime)))));
+  }, [timeline, ready, seek]);
   // 换镜或关掉循环：旧盖板作废。
   useEffect(() => { hideCover(); coverReady.current = false; }, [loop?.startFrame, loop?.endFrame, loop?.startTime, loop?.endTime]);
 

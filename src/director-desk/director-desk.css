@@ -104,6 +104,13 @@
 .dd-notes li[data-kind=cause] { border-style: dashed; }
 .dd-desk .dd-note-at { margin-left: auto; padding: 0 7px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
 
+.dd-refs ol { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.dd-refs li { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 10px; align-items: center; }
+.dd-refs li > small { grid-column: 2; }
+.dd-refs img, .dd-ref-missing { width: 96px; height: 54px; border-radius: 4px; object-fit: cover; grid-row: span 2; }
+.dd-ref-missing { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--dd-bad); color: var(--dd-bad); font-size: 12px; font-weight: 700; }
+p.dd-pending { align-items: center; padding: 8px 12px; }
+
 /* 镜条：按实际片段联动 */
 .dd-strip { display: flex; gap: 8px; padding: 10px 20px 12px; overflow-x: auto; background: var(--c-fff); border-top: 1px solid var(--line); }
 .dd-desk .dd-strip-card { flex: 0 0 auto; min-width: 118px; display: grid; justify-items: start; gap: 2px; padding: 7px 10px; text-align: left; border-radius: 8px; }

@@ -628,7 +628,9 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   const previewMark = (e: React.KeyboardEvent<HTMLDialogElement>, video: ProjectVideo) => {
     if (e.key.toLowerCase() !== 'm' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as Element).closest('input, textarea, select')) return;
     const element = previewVideo.current; if (!element) return;
-    e.preventDefault(); reviewMarks.addMark(video.id, contentKey(video), element.currentTime);
+    // 普通预览用原生播放器，读不到核准的实际帧：帧证据一律 null + unknown。
+    e.preventDefault(); reviewMarks.addMark(video.id, contentKey(video), {libraryId: libraryId.current ?? null, sourceRevision: video.revision, time: element.currentTime,
+      observedFrameIndex: null, frameObservation: 'unknown', contentVersionId: null, timingRevision: null, preparationOperationId: null});
   };
   const importFrozen = !!taskRef.current || !!sending;
   const editChanged = !!selected && !!draft && JSON.stringify(draft) !== JSON.stringify(editFor(selected));
@@ -1093,7 +1095,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
     {expandedVideo && !desk && <MediaViewer label="项目原视频预览" initialTime={previewStart?.videoId === expandedVideo.id ? previewStart.time : initialPosition(expandedVideo)} onPosition={seconds => rememberPosition(expandedVideo, seconds)}
       autoPlay={previewStart?.videoId === expandedVideo.id ? previewStart.playing : true} videoRef={previewVideo} onKey={e => previewMark(e, expandedVideo)}
       headerActions={<button type="button" className="pv-desk-entry" disabled={!deskReady(expandedVideo)} title="进入分镜导演台：沿用当前画面、播放状态和打点" onClick={() => enterDesk(expandedVideo)}><Clapperboard size={16}/>分镜对照</button>}
-      footerExtra={(() => { const list = reviewMarks.marksFor(expandedVideo.id, contentKey(expandedVideo)); return <span className="pv-review-marks" role="status" aria-live="polite">按 M 打点，播放不停{list.length ? <>；已打 <strong>{list.length}</strong> 处，最近 {formatTime(list[list.length - 1].time)}</> : null}</span>; })()}
+      footerExtra={(() => { const list = reviewMarks.marksFor(expandedVideo.id, contentKey(expandedVideo)); return <span className="pv-review-marks" role="status" aria-live="polite">按 M 打点，播放不停{list.length ? <>；已打 <strong>{list.length}</strong> 处（只存本机，未保存），最近 {formatTime(list[list.length - 1].time)}</> : null}</span>; })()}
       target={{
       key: [projectId, expandedVideo.id, expandedVideo.revision, expandedVideo.status, expandedVideo.supported].join(':'),
       name: expandedVideo.name || expandedVideo.fileName, kind: 'video', src: expandedVideo.mediaUrl, poster: expandedVideo.thumbnailUrl,
@@ -1105,7 +1107,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         : expandedVideo.status !== 'available' ? '原视频当前不可用，请返回详情核对。' : undefined,
     }} onClose={() => { setExpandedId(''); setPreviewStart(null); }} repairLabel="返回详情重新定位" onRepair={() => { requestAnimationFrame(() => relinkButton.current?.focus()); }}/>} 
     {desk && active && <DirectorDesk key={desk.video.id} video={{...desk.video, name: desk.video.name || desk.video.fileName}} api={deskApi} initial={desk.initial}
-      marks={reviewMarks.marksFor(desk.video.id, contentKey(desk.video))} onMark={time => reviewMarks.addMark(desk.video.id, contentKey(desk.video), time)}
+      marks={reviewMarks.marksFor(desk.video.id, contentKey(desk.video))} onMark={evidence => reviewMarks.addMark(desk.video.id, contentKey(desk.video), {...evidence, libraryId: libraryId.current ?? null, sourceRevision: desk.video.revision})}
       onPosition={deskMoved} onClose={leaveDesk}/>}
     {bindingVideo && <ShotBindingDialog key={bindingVideo.id} video={bindingVideo} projectId={projectId} projects={projects} api={bindingApi} onSaved={() => void refresh(bindingVideo.id)} onClose={() => setBindingVideoId('')}/>}
     <input className="pv-sr-only" ref={fileInput} type="file" tabIndex={-1} accept="video/*,.mkv,.m2ts,.mts" onChange={e => { if (e.target.files?.length) acceptFiles(e.target.files); e.target.value = ''; }}/>

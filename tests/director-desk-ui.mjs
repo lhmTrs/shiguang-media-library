@@ -1,6 +1,7 @@
 // 分镜导演台前端第一批：真实应用（npm run build 后的 dist）+ 合成视频的界面检查。
 // - 视频全部由 ffmpeg 现场生成，每帧左上角用 10 个黑白方块编码自己的帧号；检查时从画面像素读回帧号，和界面显示的帧号逐帧对照。
-// - 当次原文、切点、帧时间表来自前端适配层的合成样例（本机开关 shiguang.directorDesk.fixture=1），后端接口尚未接通。
+// - 当次原文、切点、帧时间表来自前端适配层的合成样例后端（本机开关 shiguang.directorDesk.fixture）：它按后端合同 v0.2 的路径和
+//   回包形状应答，适配层走真实流程（入口 → 自动两步准备 → 工作区/快照 → 帧表）。'preview' 带已校正切点和意见，'1' 照后端第一批。
 // - 不接触真实库、真实素材、真实模型；服务用临时数据目录和临时端口，结束后正常停止。
 // 用法：npm run build && MEDIA_DISABLE_DESKTOP_NATIVE=1 node tests/director-desk-ui.mjs
 //   DD_SHOTS=<目录> 时另存六套主题截图（目录不在仓库里）。
@@ -110,7 +111,7 @@ try {
 
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 760 } });
-  await context.addInitScript(() => { localStorage.setItem('shiguang.refreshSeconds', '0'); if (!sessionStorage.getItem('dd-flag-set')) { localStorage.setItem('shiguang.directorDesk.fixture', '1'); sessionStorage.setItem('dd-flag-set', '1'); } });
+  await context.addInitScript(() => { localStorage.setItem('shiguang.refreshSeconds', '0'); if (!sessionStorage.getItem('dd-flag-set')) { localStorage.setItem('shiguang.directorDesk.fixture', 'preview'); sessionStorage.setItem('dd-flag-set', '1'); } });
   await context.addInitScript(pageTools);
   page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
   await page.goto(origin + '/#/project-videos'); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
@@ -186,8 +187,9 @@ try {
     await expect(desk().getByRole('region', { name: '原分镜' })).toContainText('缺');
     await expect(desk().getByRole('region', { name: '当次实发提示词' }).locator('pre')).toContainText('steps through the door');
     await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 7/ }).click();
-    await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('审片人甲');
+    await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('本机用户');
     await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('原因推测');
+    await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('AI 执行者', { useInnerText: true });
   });
 
   for (const rate of [1, 2]) await check(`单镜循环（${rate}×）：镜 7 循环不混入镜 8 的帧`, async () => {
@@ -284,10 +286,10 @@ try {
     if (await desk().count()) { await desk().getByRole('button', { name: '返回生成视频' }).click(); await expect(desk()).toHaveCount(0); }
     if (await preview().count()) await preview().getByRole('button', { name: '关闭媒体预览' }).click();
     await work().getByRole('button', { name: '第一场', exact: true }).click(); await expect(card('导演台样片_变帧率')).toHaveCount(1);
-    await page.evaluate(timeline => { window.__shiguangDirectorDeskFixture = { timeline, segments: [
-      { key: 'v1', cutStatus: 'verified', startFrame: 0, endFrame: 200, shotKeys: ['sb-01'], label: '一' },
-      { key: 'v2', cutStatus: 'verified', startFrame: 200, endFrame: 300, shotKeys: ['sb-02'], label: '二' },
-      { key: 'v3', cutStatus: 'verified', startFrame: 300, endFrame: 360, shotKeys: ['sb-03'], label: '三' }] }; }, vfr.timeline);
+    await page.evaluate(timeline => { window.__shiguangDirectorDeskFixture = { timing: { mode: 'vfr', frameTimes: timeline.frameTimes, endTime: timeline.endTime }, segments: [
+      { id: 'v1', startFrame: 0, endFrame: 200, designShotIds: ['ds-01'] },
+      { id: 'v2', startFrame: 200, endFrame: 300, designShotIds: ['ds-02'] },
+      { id: 'v3', startFrame: 300, endFrame: 360, designShotIds: ['ds-03'] }] }; }, vfr.timeline);
     await card('导演台样片_变帧率').click({ button: 'right' });
     await page.getByRole('menuitem', { name: /分镜对照/ }).click(); await expect(desk()).toBeVisible();
     await desk().getByRole('button', { name: '暂停' }).click().catch(() => {});
@@ -301,11 +303,75 @@ try {
     await preview().getByRole('button', { name: '关闭媒体预览' }).click().catch(() => {});
   });
 
+  const openDeskFromMenu = async name => { await card(name).click({ button: 'right' }); await page.getByRole('menuitem', { name: /分镜对照/ }).click(); await expect(desk()).toBeVisible(); };
+  const leaveDesk = async () => { await desk().getByRole('button', { name: '返回生成视频' }).click(); await expect(desk()).toHaveCount(0); if (await preview().count()) await preview().getByRole('button', { name: '关闭媒体预览' }).click(); };
+
+  await check('合同 v0.2 第一批形态：先核对身份，原文不等帧表；镜条按片内计划估算；意见未接入；打点未保存且留齐补存字段', async () => {
+    await page.evaluate(() => { localStorage.setItem('shiguang.directorDesk.fixture', '1'); });
+    await page.goto(origin + '/#/project-videos'); await page.reload(); await expect(work()).toBeVisible(); // 只改 # 不会重新加载，开关要重新加载才生效 await selectProjectInBar(page, projectId);
+    await work().getByRole('button', { name: '第一场', exact: true }).click(); await expect(card('导演台样片_恒定24')).toHaveCount(1);
+    await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { prepareDelayMs: 1500, timingDelayMs: 4000 }; });
+    await openDeskFromMenu('导演台样片_恒定24');
+    await expect(desk().getByText('正在核对', { exact: true })).toBeVisible();
+    await expect(desk().getByText('当前文件 · 非钉住的历史版本')).toBeVisible();
+    await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toBeVisible({ timeout: 5000 });
+    await expect(desk().getByText('帧表核对中，先只显示时间')).toBeVisible();
+    await expect(frameLabel()).toHaveCount(0);
+    await expect(desk().getByRole('region', { name: '原分镜' })).toContainText('事后补录');
+    await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('下一批接入');
+    const strip = desk().getByRole('navigation', { name: '镜条' });
+    await expect(strip.getByRole('button')).toHaveCount(8);
+    await expect(strip.locator('.dd-tag', { hasText: '按计划估算' })).toHaveCount(8);
+    await desk().locator('.dd-refs summary').click();
+    await expect(desk().locator('.dd-refs img')).toHaveCount(2);
+    await expect(desk().locator('.dd-refs')).toContainText('不符'); await expect(desk().locator('.dd-refs')).toContainText('缺失');
+    const before = await desk().getByRole('list', { name: '本次打点' }).getByText('未保存').count();
+    await page.keyboard.press('m');
+    await expect(frameLabel()).toBeVisible({ timeout: 8000 });
+    await desk().getByRole('button', { name: '暂停' }).click().catch(() => {});
+    await seekFrame(433); await desk().getByRole('button', { name: '打点' }).click(); // 焦点在滑块上时 M 留给输入控件，用按钮打点
+    await expect(desk().getByRole('list', { name: '本次打点' }).getByText('未保存')).toHaveCount(before + 2);
+    const stored = (await page.evaluate(id => Object.values(JSON.parse(sessionStorage.getItem('shiguang.reviewMarks.v2:' + id) || '{}')).flatMap(v => v.marks), projectId)).sort((a, b) => a.createdAt - b.createdAt).slice(-2);
+    const early = stored.find(m => m.observedFrameIndex === null), late = stored.find(m => m.observedFrameIndex === 433);
+    assert.ok(early && late, '一条没有帧证据、一条有实际呈现帧');
+    for (const m of [early, late]) {
+      assert.match(m.clientNoteId, /^[0-9a-f-]{36}$/); assert.equal(m.sourceId, cfrId); assert.equal(m.projectId, projectId);
+      assert.equal(typeof m.sourceRevision, 'number'); assert.ok(m.libraryId, '带库身份'); assert.equal(m.saved, false); assert.equal(m.author.kind, 'user');
+      assert.ok(m.contentVersionId, '带当次内容版本'); assert.ok(m.preparationOperationId, '带准备操作号');
+    }
+    assert.equal(early.frameObservation, 'unknown'); assert.equal(early.timingRevision, null);
+    assert.equal(late.frameObservation, 'presented'); assert.ok(late.timingRevision);
+    evidence.push(`第一批形态：入口→核对身份（1.5 秒）→原文先显示、帧表 4 秒后到；镜条 8 段全部按计划估算；打点 2 条均未保存，帧证据：帧表到手前 null/unknown，F433 presented`);
+    await leaveDesk();
+  });
+
+  await check('审片存储未就绪、内容待核、播放地址钉不住时：视频照常播，原文区如实提示', async () => {
+    await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { storage: 'unavailable' }; });
+    await openDeskFromMenu('导演台样片_变帧率');
+    await expect(desk().getByText('审片存储未就绪')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => { const v = window.__ddTest.deskVideo(); return !!v && v.readyState >= 1; })).toBe(true);
+    if (shots) await page.screenshot({ path: path.join(shots, '9-forest-导演台-审片存储未就绪.png') });
+    await leaveDesk();
+    await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { identity: 'changed' }; });
+    await openDeskFromMenu('导演台样片_变帧率');
+    await expect(desk().getByText('视频内容和登记时不同，待核')).toBeVisible();
+    await expect(desk().getByRole('region', { name: '原分镜' })).toHaveCount(0);
+    await leaveDesk();
+    await page.evaluate(() => { window.__shiguangDirectorDeskFixture = { mediaPinned: false }; });
+    await openDeskFromMenu('导演台样片_恒定24');
+    await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toBeVisible();
+    await expect(desk().getByText('当前文件 · 非钉住的历史版本')).toBeVisible();
+    await leaveDesk();
+    await page.evaluate(() => { delete window.__shiguangDirectorDeskFixture; localStorage.setItem('shiguang.directorDesk.fixture', 'preview'); });
+  });
+
   if (shots) await check('六套主题截图（生成视频、导演台、返回后的预览）', async () => {
     await fs.mkdir(shots, { recursive: true });
     const themes = ['forest', 'dark', 'midnight', 'sepia', 'graphite', 'ocean'];
     const deskUrl = `${origin}/?deskProject=${projectId}&deskVideo=${cfrId}&deskFrame=433#/project-videos`;
-    await page.goto(origin + '/#/project-videos'); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
+    // 六套主题用后端第一批的形态截（镜条按计划估算、意见未接入）——这是会先上线的样子。
+    await page.evaluate(() => localStorage.setItem('shiguang.directorDesk.fixture', '1'));
+    await page.goto(origin + '/#/project-videos'); await page.reload(); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
     await work().getByRole('button', { name: '第一场', exact: true }).click(); await expect(card('导演台样片_恒定24')).toHaveCount(1);
     for (const [i, theme] of themes.entries()) {
       await page.evaluate(t => { localStorage.setItem('shiguang.theme', t); document.documentElement.dataset.theme = t; }, theme);
@@ -326,10 +392,11 @@ try {
       await page.screenshot({ path: path.join(shots, `${i + 1}-${theme}-3-返回后的预览.png`) });
       await preview().getByRole('button', { name: '关闭媒体预览' }).click();
     }
-    await page.evaluate(() => localStorage.setItem('shiguang.theme', 'forest'));
+    // 大小屏用第二批预览形态截（已校正切点、意见展开），看最满的布局会不会挤压画面。
+    await page.evaluate(() => { localStorage.setItem('shiguang.theme', 'forest'); localStorage.setItem('shiguang.directorDesk.fixture', 'preview'); });
     for (const [w, h] of [[1280, 800], [1920, 1080]]) {
       await page.setViewportSize({ width: w, height: h }); await page.goto(deskUrl); await expect(desk()).toBeVisible(); await frameIs(433); await page.waitForTimeout(400);
-      await page.screenshot({ path: path.join(shots, `7-forest-导演台-${w}x${h}.png`) });
+      await page.screenshot({ path: path.join(shots, `7-forest-导演台-第二批预览-${w}x${h}.png`) });
     }
     await page.setViewportSize({ width: 1440, height: 760 });
   });
