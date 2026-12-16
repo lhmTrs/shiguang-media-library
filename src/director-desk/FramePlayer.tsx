@@ -13,16 +13,23 @@ export type FramePlayerHandle = {
   play(): void;
   pause(): void;
   toggle(): void;
-  /** 从 range 起点播到终点（不含）后停在最后一帧，用于“连看切点两侧”。 */
+  /** 从 range 起点播到终点（不含）后停在最后一帧，用于“连看切点两侧”。会接管单镜循环：同一时刻只有一个播放范围生效。 */
   playOnce(range: PlayRange): void;
+  /** 取消正在进行的“连看切点”，照当前状态继续（不暂停、不跳）。 */
+  cancelOnce(): void;
   position(): PlayerPosition;
 };
 
 type Props = {
   src: string; poster?: string | null; label: string;
   timeline: Timeline | null;
-  /** 单镜循环的范围；null 表示不循环。 */
+  /**
+   * 单镜循环的范围；null 表示不循环。这是导演台在用户开循环或主动换镜时锁定的范围，
+   * 播放器绝不按画面回调里读到的帧去改它（勘误后独验 P2-2）。
+   */
   loop: PlayRange | null;
+  /** “连看切点”结束：finished 是播到终点停下，cancelled 是被用户的跳转、换镜、开循环或再点一次取消。 */
+  onOnceEnd?: (reason: 'finished' | 'cancelled') => void;
   rate: number;
   initial: {frame: number | null; time: number | null; playing: boolean};
   onPosition: (position: PlayerPosition) => void;
@@ -49,7 +56,7 @@ function protectedURL(value: string) {
  * 帧精度播放器：当前帧一律由 requestVideoFrameCallback 的 mediaTime 推出，不用 timeupdate。
  * 单镜循环和“连看切点”到达范围最后一帧时，先把这一帧画到盖板上再跳回，下一镜的帧即使被解码出来也不会露出。
  */
-export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePlayer({src, poster, label, timeline, loop, rate, initial, onPosition, onMedia}, ref) {
+export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePlayer({src, poster, label, timeline, loop, rate, initial, onPosition, onMedia, onOnceEnd}, ref) {
   const video = useRef<HTMLVideoElement>(null), cover = useRef<HTMLCanvasElement>(null);
   const [failedUrl, setFailedUrl] = useState(''), [ready, setReady] = useState(false), [notice, setNotice] = useState('');
   const mediaReport = useRef(onMedia); mediaReport.current = onMedia;
@@ -58,11 +65,15 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
   const pos = useRef<PlayerPosition>({time: 0, frame: null, playing: false, exact: false});
   const report = useRef(onPosition); report.current = onPosition;
   const tl = useRef(timeline); tl.current = timeline;
-  const loopRef = useRef(loop); loopRef.current = loop;
   const rateRef = useRef(rate); rateRef.current = rate;
-  const once = useRef<PlayRange | null>(null);
-  // 盖板状态：wrapping 时盖板显示刚画下的最后一帧，直到回到范围起点的那一帧真正呈现。
-  const covering = useRef<{until: number | null; untilTime: number} | null>(null);
+  const onceEnd = useRef(onOnceEnd); onceEnd.current = onOnceEnd;
+  /**
+   * 唯一生效的播放范围（独验 P2-1）：单镜循环或连看切点，二者互斥。
+   * 只在用户操作时改：导演台锁定/换掉循环范围、点连看、跳转或取消；画面回调只读不改。
+   */
+  const active = useRef<{kind: 'loop' | 'once'; range: PlayRange} | null>(null);
+  // 盖板状态：回绕时盖板显示最近一张核对过的本镜帧，直到跳回后真正呈现出本镜里（且不在回绕区）的帧。
+  const covering = useRef<{range: PlayRange; since: number} | null>(null);
   const url = protectedURL(src), posterUrl = poster ? protectedURL(poster) : '';
   const failed = !!url && failedUrl === url;
   if (lastUrl.current !== null && lastUrl.current !== url) resume.current = {time: pos.current.time, playing: pos.current.playing};
@@ -102,40 +113,49 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
     element.currentTime = Math.max(0, Number.isFinite(end) ? Math.min(seconds, end - MARGIN) : seconds);
   }, []);
 
+  /** 结束连看（如果正在连看）。 */
+  const endOnce = (reason: 'finished' | 'cancelled') => {
+    if (active.current?.kind !== 'once') return;
+    active.current = null; onceEnd.current?.(reason);
+  };
+  const loopStart = (range: PlayRange, t: Timeline | null) => t && range.startFrame !== null ? frameMid(t, range.startFrame) : range.startTime + MARGIN;
+
   const handle: FramePlayerHandle = {
     seekFrame(frame, play = false) {
       const t = tl.current; if (!t) return;
-      const n = clampFrame(t, frame); once.current = null; hideCover();
+      const n = clampFrame(t, frame); endOnce('cancelled'); hideCover();
       if (!play) video.current?.pause();
       seek(frameMid(t, n));
       if (play) void video.current?.play().catch(playFailed);
     },
     seekTime(seconds, play = false) {
-      once.current = null; hideCover();
+      endOnce('cancelled'); hideCover();
       if (!play) video.current?.pause();
       seek(seconds);
       if (play) void video.current?.play().catch(playFailed);
     },
     step(delta) {
       const element = video.current, t = tl.current; if (!element) return;
-      element.pause(); once.current = null; hideCover();
+      element.pause(); endOnce('cancelled'); hideCover();
       if (t && pos.current.frame !== null) seek(frameMid(t, clampFrame(t, pos.current.frame + delta)));
       else seek(element.currentTime + delta / 24); // 帧未核准：只能按估算步进，界面已标“估算”
     },
     play() {
       setNotice('');
       // 循环中从本镜最后一帧（或镜外）开始播：先回镜首，否则下一帧就是下一镜。
-      const range = loopRef.current, t = tl.current, frame = pos.current.frame;
-      if (range && t && range.startFrame !== null && frame !== null && loopShouldWrap(range as ResolvedSegment, frame, loopLookahead(t, rateRef.current))) seek(frameMid(t, range.startFrame));
+      const a = active.current, t = tl.current, frame = pos.current.frame;
+      if (a?.kind === 'loop' && t && a.range.startFrame !== null && frame !== null && loopShouldWrap(a.range as ResolvedSegment, frame, loopLookahead(t, rateRef.current))) seek(frameMid(t, a.range.startFrame));
       void video.current?.play().catch(playFailed); },
     pause() { video.current?.pause(); },
     toggle() { const element = video.current; if (!element) return; if (element.paused) handle.play(); else element.pause(); },
     playOnce(range) {
+      // 连看接管循环：把唯一的播放范围换成这一段，旧循环不再参与回调里的判断。
       const t = tl.current; hideCover();
-      once.current = range;
+      active.current = {kind: 'once', range};
       seek(t && range.startFrame !== null ? frameMid(t, range.startFrame) : range.startTime);
-      handle.play();
+      setNotice(''); void video.current?.play().catch(playFailed);
     },
+    cancelOnce() { endOnce('cancelled'); },
     position() { return pos.current; },
   };
   useImperativeHandle(ref, () => handle);
@@ -148,30 +168,43 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
       if (!live) return;
       const t = tl.current, time = meta.mediaTime, frame = t ? frameAt(t, time) : null;
       const exact = !!t && frame !== null && frame >= 0;
-      const range = loopRef.current, single = once.current;
-      // 盖板还盖着：这一帧是跳回途中被解码出来的（可能是下一镜的帧），不报给界面。
+      const a = active.current, lookahead = loopLookahead(t, rateRef.current);
+      const frameBased = (r: PlayRange) => exact && r.startFrame !== null && r.endFrame !== null;
+      const inside = (r: PlayRange) => frameBased(r) ? frame! >= r.startFrame! && frame! < r.endFrame! : time >= r.startTime - 0.05 && time < r.endTime;
+      /** 跳回后“真正回到本镜”：在范围里，且不在回绕区（避免把跳回前残留的最后几帧当成回来了）。 */
+      const settledIn = (r: PlayRange) => frameBased(r) ? frame! >= r.startFrame! && !loopShouldWrap(r as ResolvedSegment, frame!, lookahead) : time >= r.startTime - 0.05 && time < r.endTime - 0.05;
+      // 盖板还盖着：这一帧是跳回途中呈现的（可能是下一镜的帧），不报给界面。
       let hiddenFrame = false;
       if (covering.current) {
-        const back = covering.current.until !== null ? frame === covering.current.until : Math.abs(time - covering.current.untilTime) < 0.06;
-        if (back) hideCover(); else hiddenFrame = true;
-      }
-      if (range && !element.paused && !covering.current) {
-        captureSafe(element, range, t);
-        const segment = range as ResolvedSegment;
-        const wrap = exact && range.startFrame !== null ? loopShouldWrap(segment, frame!, loopLookahead(t, rateRef.current))
-          : time >= range.endTime - 0.05 || time < range.startTime - 0.05;
-        if (wrap) {
-          showCover();
-          covering.current = {until: exact ? range.startFrame : null, untilTime: range.startTime};
-          seek(exact && range.startFrame !== null ? frameMid(t, range.startFrame) : range.startTime + MARGIN);
+        if (settledIn(covering.current.range)) hideCover();
+        else {
+          hiddenFrame = true;
+          // 跳转迟迟不生效（例如卡顿吞掉了这次跳转）：重新跳一次，不卡死在盖板上。
+          if (performance.now() - covering.current.since > 600) { covering.current.since = performance.now(); seek(loopStart(covering.current.range, t)); }
         }
       }
-      if (single && !element.paused) {
-        const done = exact && single.endFrame !== null ? frame! >= single.endFrame - 1 : time >= single.endTime - 0.05;
-        if (done) {
-          once.current = null; element.pause();
-          // 停在范围最后一帧：暂停时播放头可能已越过，按帧中点重新定位。
-          if (exact && single.endFrame !== null) seek(frameMid(t, single.endFrame - 1)); else seek(single.endTime - 0.02);
+      if (a && !element.paused && !covering.current) {
+        if (a.kind === 'loop') {
+          const r = a.range, isIn = inside(r);
+          if (isIn) captureSafe(element, r, t);
+          const wrap = frameBased(r) ? loopShouldWrap(r as ResolvedSegment, frame!, lookahead) : time >= r.endTime - 0.05 || time < r.startTime - 0.05;
+          if (wrap) {
+            // 卡顿后第一次回调可能已经在镜外：照样盖上最近一张核对过的本镜帧、跳回锁定范围的起点；
+            // 不把镜外这一帧报给界面，也不据此改动循环范围。
+            showCover();
+            covering.current = {range: r, since: performance.now()};
+            seek(loopStart(r, t));
+            if (!isIn) hiddenFrame = true;
+          }
+        } else {
+          const r = a.range;
+          const done = frameBased(r) ? frame! >= r.endFrame! - 1 : time >= r.endTime - 0.05;
+          if (done) {
+            element.pause();
+            // 停在范围最后一帧：暂停时播放头可能已越过，按帧中点重新定位。
+            if (frameBased(r)) seek(frameMid(t, r.endFrame! - 1)); else seek(r.endTime - 0.02);
+            endOnce('finished');
+          }
         }
       }
       if (!hiddenFrame) emit({time, frame: exact ? frame : null, exact});
@@ -188,8 +221,16 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
     if (!timeline || !ready || !element || !element.paused) return;
     seek(frameMid(timeline, seekFrameFor(timeline, element.currentTime)));
   }, [timeline, ready, seek]);
-  // 换镜或关掉循环：旧盖板作废。
-  useEffect(() => { hideCover(); coverReady.current = false; }, [loop?.startFrame, loop?.endFrame, loop?.startTime, loop?.endTime]);
+  // 导演台锁定或换掉循环范围（只在用户开循环、主动换镜时发生）：开循环会接管正在进行的连看；旧盖板作废。
+  useEffect(() => {
+    hideCover(); coverReady.current = false;
+    if (loop) {
+      endOnce('cancelled');
+      active.current = {kind: 'loop', range: loop};
+      const element = video.current;
+      if (element && element.paused) captureSafe(element, loop, tl.current); // 暂停时开循环：先存一张本镜帧备用
+    } else if (active.current?.kind === 'loop') active.current = null;
+  }, [loop?.startFrame, loop?.endFrame, loop?.startTime, loop?.endTime]);
 
   // 卸载即停：同一时间只有一个播放器出声。
   useEffect(() => () => { const element = video.current; if (element) { element.pause(); element.removeAttribute('src'); element.load(); } }, []);

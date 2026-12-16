@@ -83,7 +83,12 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const dialog = useRef<HTMLDialogElement>(null), player = useRef<FramePlayerHandle>(null);
   const [data, setData] = useState<DeskData | null>(null), [error, setError] = useState('');
   const [position, setPosition] = useState<PlayerPosition>({time: initial.time ?? 0, frame: null, playing: false, exact: false});
-  const [loop, setLoop] = useState(false), [rate, setRate] = useState(1), [notesOpen, setNotesOpen] = useState(true), [othersOpen, setOthersOpen] = useState(false);
+  /**
+   * 单镜循环锁定的范围：只在用户开循环、主动换镜或跳到别的镜时改，画面回调绝不改它（独验 P2-2）。
+   * 连看切点进行中时不循环：两者互斥，同一时刻只有一个播放范围（独验 P2-1）。
+   */
+  const [loopRange, setLoopRange] = useState<ResolvedSegment | null>(null), [cutRunning, setCutRunning] = useState(false);
+  const [rate, setRate] = useState(1), [notesOpen, setNotesOpen] = useState(true), [othersOpen, setOthersOpen] = useState(false);
   const positionRef = useRef(position); positionRef.current = position;
   const closeRef = useRef(onClose); closeRef.current = onClose;
   // 每次“重新打开对照”都重走一遍入口和准备；播放器不卸载，接着放。
@@ -123,7 +128,6 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const shotsOf = (index: number) => (data?.segments[index]?.shotKeys || []).map(key => shotByKey.get(key)).filter((shot): shot is DeskShot => !!shot);
   const shots = current >= 0 ? shotsOf(current) : [];
   const candidates = resolution.state === 'ambiguous' ? resolution.indices.flatMap(shotsOf) : [];
-  const loopRange: PlayRange | null = loop && segment && Number.isFinite(segment.startTime) ? segment : null;
   const total = frameCount(timeline);
   const end = timeline ? videoEnd(timeline) : video.durationMs / 1000;
   const label = precisionLabel({precision: !data || data.source === 'pending-backend' || watchReason ? 'time_only' : status?.timingPrecision ?? 'time_only',
@@ -151,18 +155,44 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
     else if (versionUrl && event.url === absolute(versionUrl)) setFailedVersionUrl(event.url);
   };
 
+  /** 用户主动跳到某处：开着循环就把循环换到那一镜（没有唯一镜就关掉循环）。 */
+  const relock = (frame: number | null, time: number) => {
+    if (!loopRange) return;
+    const hit = resolutionAt(segments, frame, time);
+    setLoopRange(hit.indices.length === 1 ? segments[hit.indices[0]] : null);
+  };
+  const userSeekFrame = (n: number, play = false) => { relock(n, timeline ? frameStart(timeline, n) : NaN); player.current?.seekFrame(n, play); };
+  const userSeekTime = (t: number, play = false) => { relock(timeline ? frameAt(timeline, t) : null, t); player.current?.seekTime(t, play); };
+  const userStep = (delta: number) => {
+    const p = positionRef.current;
+    if (timeline && p.frame !== null) { const n = Math.max(0, Math.min(total - 1, p.frame + delta)); relock(n, frameStart(timeline, n)); }
+    player.current?.step(delta);
+  };
+  const toggleLoop = () => {
+    if (loopRange) { setLoopRange(null); return; }
+    if (segment && Number.isFinite(segment.startTime)) { setLoopRange(segment); setCutRunning(false); } // 开循环接管连看（播放器会结束连看）
+  };
+  // 帧表晚到时段落会重算：按原来的段落标识换成新对象，范围不变（这不是回调改范围）。
+  useEffect(() => { setLoopRange(old => old ? segments.find(s => s.key === old.key) || null : old); }, [segments]);
+  // 退出对照（只看片）时循环一并停用。
+  useEffect(() => { if (!compare) setLoopRange(null); }, [compare]);
+
   const goSegment = (index: number, play = positionRef.current.playing) => {
     const target = segments[index]; if (!target || !player.current) return;
+    if (loopRange) setLoopRange(target); // 用户主动换镜：循环换到这一镜
     if (target.startFrame !== null && timeline) player.current.seekFrame(target.startFrame, play);
     else if (Number.isFinite(target.startTime)) player.current.seekTime(target.startTime, play);
   };
   const fromShotStart = () => { if (segment) goSegment(current, true); };
   const cutCheck = () => {
     if (!timeline || !player.current) return;
+    if (cutRunning) { player.current.cancelOnce(); return; } // 再点一次取消连看
+    setLoopRange(null); // 连看接管循环
     const cut = nearestCut(segments, position.frame ?? frameAt(timeline, position.time));
     if (cut < 0) return;
     const cutTime = frameStart(timeline, cut);
     const startFrame = Math.max(0, frameAt(timeline, cutTime - CUT_SIDE_SECONDS)), endFrame = Math.min(total, firstFrameFrom(timeline, cutTime + CUT_SIDE_SECONDS));
+    setCutRunning(true);
     player.current.playOnce({startFrame, endFrame, startTime: frameStart(timeline, startFrame), endTime: frameStart(timeline, endFrame)});
   };
   const cutTarget = timeline && segments.length ? nearestCut(segments, position.frame ?? frameAt(timeline, position.time)) : -1;
@@ -183,10 +213,10 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       if (e.shiftKey) { if (current >= 0) goSegment(Math.max(0, current + (e.key === 'ArrowLeft' ? -1 : 1))); }
-      else p.step(e.key === 'ArrowLeft' ? -1 : 1);
+      else userStep(e.key === 'ArrowLeft' ? -1 : 1);
     }
     else if (key === 'm' && !e.repeat) { e.preventDefault(); mark(); }
-    else if (key === 'l' && !e.repeat) { e.preventDefault(); setLoop(on => !on); }
+    else if (key === 'l' && !e.repeat) { e.preventDefault(); toggleLoop(); }
   }
 
   const scrubMax = timeline ? total - 1 : Math.max(0.001, end);
@@ -212,7 +242,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
         <ChevronDown size={14} className={notesOpen ? undefined : 'dd-rotated'}/>已有观察与判断</button>
       {notesOpen && (shownNotes(list).length ? <ul>{shownNotes(list).map(note => <li key={note.id} data-kind={note.kind}>
         <header><span className="dd-tag" data-tone={note.kind === 'cause' ? 'warn' : undefined}>{noteKind[note.kind]}</span><strong>{note.author}</strong>{note.authorKind === 'agent' && <span className="dd-tag">AI 执行者</span>}
-          {(Number.isInteger(note.frame) || Number.isFinite(note.time)) && <button type="button" className="dd-note-at" onClick={() => { if (timeline && Number.isInteger(note.frame)) player.current?.seekFrame(note.frame!); else if (Number.isFinite(note.time)) player.current?.seekTime(note.time); }}>
+          {(Number.isInteger(note.frame) || Number.isFinite(note.time)) && <button type="button" className="dd-note-at" onClick={() => { if (timeline && Number.isInteger(note.frame)) userSeekFrame(note.frame!); else if (Number.isFinite(note.time)) userSeekTime(note.time); }}>
             {Number.isInteger(note.frame) && timeline ? formatFrame(note.frame) : formatTime(note.time)}</button>}</header>
         <p>{note.text || <span className="dd-muted">（未写原话）</span>}</p></li>)}</ul> : <p className="dd-muted">这一镜在服务端还没有观察或批注。</p>)}
     </>}
@@ -231,7 +261,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
     <div className="dd-body">
       <section className="dd-left" aria-label="实片">
         {mounted ? <FramePlayer ref={player} src={playUrl} poster={video.thumbnailUrl} label={`实片：${video.name}`} timeline={timeline}
-          loop={loopRange} rate={rate} initial={initial} onPosition={report} onMedia={onMedia}/>
+          loop={loopRange} rate={rate} initial={initial} onPosition={report} onMedia={onMedia} onOnceEnd={() => setCutRunning(false)}/>
           : <div className="dd-stage"><p className="dd-stage-note" role="status">正在读取…</p></div>}
         <div className="dd-scrub">
           <div className="dd-scrub-marks" aria-hidden="true">
@@ -239,7 +269,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
             {marks.current.map(m => <span key={m.id} className="dd-scrub-mark" style={{left: pct(m.time)}}/>)}
           </div>
           <input type="range" aria-label={timeline ? '定位到帧' : '定位到时间'} min={0} max={scrubMax} step={timeline ? 1 : 0.001} value={scrubValue}
-            onChange={e => { const value = Number(e.target.value); if (timeline) player.current?.seekFrame(value); else player.current?.seekTime(value); }}/>
+            onChange={e => { const value = Number(e.target.value); if (timeline) userSeekFrame(value); else userSeekTime(value); }}/>
         </div>
         <div className="dd-controls" role="toolbar" aria-label="播放控制">
           <span className="dd-readout" aria-live="off">
@@ -251,22 +281,22 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
           </span>
           <span className="dd-group">
             <button type="button" aria-label="上一镜" title="上一镜（⇧←）" disabled={current <= 0} onClick={() => goSegment(current - 1)}><SkipBack size={15}/></button>
-            <button type="button" aria-label="上一帧" title="上一帧（←）" onClick={() => player.current?.step(-1)}><ChevronLeft size={16}/></button>
+            <button type="button" aria-label="上一帧" title="上一帧（←）" onClick={() => userStep(-1)}><ChevronLeft size={16}/></button>
             <button type="button" className="dd-play" aria-label={position.playing ? '暂停' : '播放'} title="播放 / 暂停（空格）" onClick={() => player.current?.toggle()}>{position.playing ? <Pause size={16}/> : <Play size={16}/>}</button>
-            <button type="button" aria-label="下一帧" title="下一帧（→）" onClick={() => player.current?.step(1)}><ChevronRight size={16}/></button>
+            <button type="button" aria-label="下一帧" title="下一帧（→）" onClick={() => userStep(1)}><ChevronRight size={16}/></button>
             <button type="button" aria-label="下一镜" title="下一镜（⇧→）" disabled={current < 0 || current >= segments.length - 1} onClick={() => goSegment(current + 1)}><SkipForward size={15}/></button>
           </span>
           <span className="dd-group">
             <button type="button" disabled={!segment} onClick={fromShotStart}><StepBack size={14}/>从本镜开头</button>
-            <button type="button" aria-pressed={loop} disabled={!segment} title="单镜循环（L）：只在本镜范围内循环，不混入下一镜" onClick={() => setLoop(on => !on)}><Repeat size={14}/>单镜循环</button>
-            <button type="button" disabled={cutTarget < 0} title={cutTarget >= 0 ? `连看 ${formatFrame(cutTarget - 1)} | ${formatFrame(cutTarget)} 切点前后各 ${CUT_SIDE_SECONDS} 秒` : '没有已知切点'} onClick={cutCheck}><ScanLine size={14}/>连看切点</button>
+            <button type="button" aria-pressed={!!loopRange} disabled={!segment && !loopRange} title="单镜循环（L）：锁定在开启时这一镜，只在本镜范围内循环，不混入下一镜；开启会取消正在进行的连看" onClick={toggleLoop}><Repeat size={14}/>单镜循环</button>
+            <button type="button" aria-pressed={cutRunning} disabled={!cutRunning && cutTarget < 0} title={cutRunning ? '正在连看，再点一次取消' : cutTarget >= 0 ? `连看 ${formatFrame(cutTarget - 1)} | ${formatFrame(cutTarget)} 切点前后各 ${CUT_SIDE_SECONDS} 秒；会关掉单镜循环` : '没有已知切点'} onClick={cutCheck}><ScanLine size={14}/>连看切点</button>
           </span>
           <label className="dd-rate">倍速<select value={rate} onChange={e => setRate(Number(e.target.value))}>{RATES.map(r => <option key={r} value={r}>{r}×</option>)}</select></label>
         </div>
         <div className="dd-marks-row">
           <button type="button" className="dd-mark" title="在当前位置打点（M），播放不停" onClick={mark}><Flag size={14}/>打点</button>
           {marks.current.length ? <ul className="dd-marks" aria-label="本次打点">
-            {marks.current.map(m => <li key={m.id}><button type="button" title={m.observedFrameIndex === null ? '按键时没有确认的实际帧，只记了时间' : '按键时实际呈现的帧'} onClick={() => { const f = timeline ? frameAt(timeline, m.time) : -1; if (timeline && f >= 0) player.current?.seekFrame(f); else player.current?.seekTime(m.time); }}>
+            {marks.current.map(m => <li key={m.id}><button type="button" title={m.observedFrameIndex === null ? '按键时没有确认的实际帧，只记了时间' : '按键时实际呈现的帧'} onClick={() => { const f = timeline ? frameAt(timeline, m.time) : -1; if (timeline && f >= 0) userSeekFrame(f); else userSeekTime(m.time); }}>
               <Flag size={12}/><span className="dd-timecode">{formatTime(m.time)}</span>{m.observedFrameIndex !== null && <span className="dd-frame">{formatFrame(m.observedFrameIndex)}</span>}<span className="dd-tag" data-tone="warn">{m.contentVersionId ? '未保存' : '未保存 · 待核'}</span></button></li>)}
           </ul> : <span className="dd-muted">按 M 在当前位置打点，播放不停。</span>}
           {!!marks.others.length && <button type="button" className="dd-link" aria-expanded={othersOpen} onClick={() => setOthersOpen(o => !o)}>待核的其他点 {marks.others.length} 条</button>}
@@ -299,8 +329,8 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
                     <span className="dd-tag" data-tone={segment.estimated ? 'warn' : undefined}>{segment.estimated ? '按计划估算' : '切点已核准'}</span>
                     <span>实片 <b className="dd-timecode">{segmentLabel(segment)}</b></span>
                     {segment.startFrame !== null && <span className="dd-jumps">
-                      <button type="button" onClick={() => player.current?.seekFrame(segment.startFrame!)}>首帧 {formatFrame(segment.startFrame)}</button>
-                      <button type="button" onClick={() => player.current?.seekFrame(segment.endFrame! - 1)}>末帧 {formatFrame(segment.endFrame! - 1)}</button></span>}
+                      <button type="button" onClick={() => userSeekFrame(segment.startFrame!)}>首帧 {formatFrame(segment.startFrame)}</button>
+                      <button type="button" onClick={() => userSeekFrame(segment.endFrame! - 1)}>末帧 {formatFrame(segment.endFrame! - 1)}</button></span>}
                   </p>
                   {shots.map(s => s.plan && <p key={s.shotKey} className="dd-muted">镜 {s.number} 计划片内 <span className="dd-timecode">{formatTime(s.plan.startTime)}–{formatTime(s.plan.endTime)}</span></p>)}
                 </header>

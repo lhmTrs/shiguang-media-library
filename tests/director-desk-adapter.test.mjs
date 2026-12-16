@@ -345,3 +345,42 @@ test('snapshotView：未分镜提交直接显示整份', () => {
     submission: {fullText: sub.fullText, state: 'available', segmentation: {mode: 'unsegmented', globalRanges: [], shotRanges: []}}, storyboardDocument: {state: 'missing', text: null}});
   assert.equal(view.promptSplit, 'whole'); assert.equal(view.segmentationIssue, 'unsegmented'); assert.equal(view.wholePrompt.text, sub.fullText);
 });
+
+// ---------------------------------------------------------------- 后端用真实 HTTP 跑 921c7ff 复现的 4 个问题（云端后端 20261216-1538），做成回归
+
+test('【后端实测 1】首次打开：第一步成功后照样发 HEAD V/media，交出待确认的版本地址，不是直接跳过', async () => {
+  const {last, transport} = await open();
+  assert.equal(transport.stats.posts.filter(b => !b.includeFrameIndex).length, 1, '确实是首次打开（发了第一步）');
+  assert.equal(transport.stats.heads, 1);
+  assert.ok(last.status.versionMedia && last.status.versionMedia.contentVersionId === last.status.contentVersionId);
+});
+
+test('【后端实测 2】入口已 verified、HEAD 返回 409：不再拼旧原文和帧轴，只看片', async () => {
+  await open();
+  const {last, transport} = await open({errors: {head: {status: 409, code: 'REVIEW_CONTENT_CHANGED'}}}, {reset: false});
+  watchOnlyIsEmpty(last);
+  assert.equal(last.status.reason, 'media-unverified');
+  assert.ok(!transport.stats.gets.some(p => /\/(workspace|snapshots|timing|frames)/.test(p)), 'HEAD 之后一个旧 V 的读取都不发');
+});
+
+test('【后端实测 3】notices 是 ["REVIEW_MAPPING_NOT_IMPLEMENTED","REVIEW_NOTES_NOT_IMPLEMENTED"]：不出现 undefined', async () => {
+  const {last} = await open();
+  assert.ok(last.status.notices.length >= 1);
+  assert.ok(last.status.notices.every(t => typeof t === 'string' && !t.includes('undefined')));
+  assert.deepEqual(last.status.notices, ['实片切点校正在下一批接入，镜条按片内计划估算。']);
+});
+
+test('【后端实测 4】切片保留开头的 BOM（以及 emoji、CRLF）', async () => {
+  const fullText = '\uFEFF[1] 🌧️ Wide shot,\r\nthen stop.';
+  const end = new TextEncoder().encode(fullText).length;
+  const {last} = await open({submission: {fullText, globalRanges: [], shotRanges: [{shotId: shotId('1'), ranges: [{startByte: 0, endByte: end}]}], mode: 'verified_ranges'}});
+  const prompt = last.shots.find(s => s.number === '1').prompt.text;
+  assert.equal(prompt, fullText);
+  assert.equal(prompt.charCodeAt(0), 0xFEFF, 'BOM 还在');
+});
+
+test('【2】第二步之后按回执里的 timingRevision 读 V/timing（不带修订后端会回 400）', async () => {
+  const {transport} = await open();
+  assert.ok(transport.stats.gets.some(p => /\/timing\?timingRevision=timing-0001$/.test(p)));
+  assert.ok(transport.stats.gets.filter(p => p.includes('/frames?')).every(p => p.includes('timingRevision=timing-0001')));
+});

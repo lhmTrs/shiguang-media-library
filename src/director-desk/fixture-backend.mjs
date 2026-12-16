@@ -186,7 +186,7 @@ export function createFixtureTransport(video, mode = 'batch1', override = {}) {
         const op = src.ops.get(decodeURIComponent(p.slice(`${P}/preparations/`.length)));
         if (!op) throw new FixtureError(404, 'REVIEW_NOT_FOUND', '没有这个操作');
         const done = op.status === 'succeeded';
-        return {status: done ? 'succeeded' : 'running', contentVersionId: done ? (op.frameIndex ? o.step2ReceiptVersionId || src.versionId : o.receiptVersionId || src.versionId) : null,
+        return {operationId: decodeURIComponent(p.slice(`${P}/preparations/`.length)), status: done ? 'succeeded' : 'running', contentVersionId: done ? (op.frameIndex ? o.step2ReceiptVersionId || src.versionId : o.receiptVersionId || src.versionId) : null,
           timingRevision: done && op.frameIndex ? src.timingRevision : null, error: null};
       }
       if (!src.versionId || !p.startsWith(V())) throw new FixtureError(404, 'REVIEW_NOT_FOUND', '没有这个审片对象');

@@ -239,6 +239,111 @@ try {
     await desk().getByRole('button', { name: '暂停' }).click();
   });
 
+  // ---- 独验 P2：循环和连看只能有一个生效；循环范围锁定，卡顿后可见画面不越界
+  const loopButton = () => desk().getByRole('button', { name: '单镜循环', exact: true });
+  const cutButton = () => desk().getByRole('button', { name: '连看切点', exact: true });
+  const strip = () => desk().getByRole('navigation', { name: '镜条' });
+  const isPaused = () => page.evaluate(() => window.__ddTest.deskVideo().paused);
+  const pauseIfPlaying = async () => { if (!(await isPaused())) await desk().getByRole('button', { name: '暂停', exact: true }).click(); };
+  const within = (rows, lo, hi) => rows.filter(r => r.visible < lo || r.visible > hi);
+
+  await check('独验 P2-1：循环开着点连看 → 连看接管、循环复位，播完停在 F398', async () => {
+    await pauseIfPlaying(); await seekFrame(380);
+    await loopButton().click(); await expect(loopButton()).toHaveAttribute('aria-pressed', 'true');
+    await cutButton().click();
+    await expect(loopButton()).toHaveAttribute('aria-pressed', 'false');
+    await expect(cutButton()).toHaveAttribute('aria-pressed', 'true');
+    const rows = await page.evaluate(() => window.__ddTest.record(2800));
+    await expect.poll(isPaused, { timeout: 4000 }).toBe(true);
+    assert.equal(await frameIs(398), 398, '停在 F398');
+    await expect(cutButton()).toHaveAttribute('aria-pressed', 'false');
+    const seen = rows.map(r => r.visible);
+    assert.ok(seen.includes(374) && seen.includes(375), '播到了切点两侧');
+    assert.deepEqual(within(rows, 351, 398).map(r => r.visible), [], '可见画面不出连看范围');
+    evidence.push(`P2-1 循环→连看：循环按钮复位，可见 F${Math.min(...seen)}–F${Math.max(...seen)}，停在 F398`);
+  });
+
+  await check('独验 P2-1：连看中开循环 → 循环接管当前这一镜，不再在 F398 停', async () => {
+    await pauseIfPlaying(); await seekFrame(380);
+    await cutButton().click();
+    await page.waitForTimeout(300); // 连看从 F351 起播，0.3 秒后在镜 6（F310–F374）
+    await loopButton().click();
+    await expect(cutButton()).toHaveAttribute('aria-pressed', 'false');
+    await expect(loopButton()).toHaveAttribute('aria-pressed', 'true');
+    const rows = await page.evaluate(() => window.__ddTest.record(2600));
+    assert.equal(await isPaused(), false, '连看已取消，不会停在 F398');
+    assert.deepEqual(within(rows, 310, 374).map(r => r.visible), [], '只在镜 6 里循环');
+    assert.ok(rows.some((r, i) => i && rows[i - 1].visible >= 370 && r.visible <= 320), '确实回绕了');
+    await loopButton().click(); await pauseIfPlaying();
+  });
+
+  await check('独验 P2-1：再点一次连看就取消，照常往下播；单独的连看仍停在 F398', async () => {
+    await seekFrame(380);
+    await cutButton().click(); await page.waitForTimeout(300);
+    await cutButton().click();
+    await expect(cutButton()).toHaveAttribute('aria-pressed', 'false');
+    await page.waitForTimeout(2600);
+    assert.equal(await isPaused(), false, '取消后不停');
+    const shown = await page.evaluate(() => window.__ddTest.shown());
+    assert.ok(shown > 398, `取消后播过了 F398，现在 F${shown}`);
+    await pauseIfPlaying(); await seekFrame(380);
+    await cutButton().click();
+    await expect.poll(isPaused, { timeout: 4500 }).toBe(true);
+    assert.equal(await frameIs(398), 398);
+  });
+
+  await check('独验 P2-1/P2-2：用户主动换镜才换循环范围；连看中换镜会取消连看', async () => {
+    await pauseIfPlaying(); await seekFrame(400);
+    await loopButton().click();
+    await strip().getByRole('button', { name: /镜 5/ }).click();
+    assert.equal(await frameIs(264), 264);
+    await expect(loopButton()).toHaveAttribute('aria-pressed', 'true');
+    await desk().getByRole('button', { name: '播放', exact: true }).click();
+    const rows = await page.evaluate(() => window.__ddTest.record(2600));
+    assert.deepEqual(within(rows, 264, 309).map(r => r.visible), [], '循环换到了镜 5');
+    assert.ok(rows.some((r, i) => i && rows[i - 1].visible >= 300 && r.visible <= 270), '镜 5 里回绕了');
+    await loopButton().click(); await pauseIfPlaying();
+    await seekFrame(380); await cutButton().click(); await page.waitForTimeout(200);
+    await strip().getByRole('button', { name: /镜 7/ }).click();
+    await expect(cutButton()).toHaveAttribute('aria-pressed', 'false');
+    assert.equal(await frameIs(375), 375); assert.equal(await isPaused(), true);
+  });
+
+  await check('独验 P2-2：循环锁在镜 7，主线程卡 1.45 秒（三次）后可见画面不越界、能回原镜继续循环', async () => {
+    await pauseIfPlaying(); await seekFrame(430);
+    await loopButton().click();
+    const results = [];
+    for (let round = 0; round < 3; round++) {
+      await desk().getByRole('button', { name: '播放', exact: true }).click();
+      await page.waitForTimeout(220);
+      // 从卡顿前开始记，卡顿后头几次回调的可见帧也看得到（只统计、如实报告）
+      const around = page.evaluate(() => window.__ddTest.record(2500));
+      await page.evaluate(() => { const until = performance.now() + 1450; while (performance.now() < until) Math.sqrt(Math.random()); });
+      const all = await around;
+      await page.waitForTimeout(250);
+      const after = await page.evaluate(() => window.__ddTest.record(650));
+      const head = await shotTitle().textContent();
+      const outside = within(after, 375, 457);
+      results.push({round, after: after.length, outsideAfter: outside.length, aroundOutside: within(all, 375, 457).length, head, paused: await isPaused()});
+      assert.match(head, /镜 7/, '循环范围没有被卡顿后的镜外帧带走');
+      assert.deepEqual(outside.map(r => r.visible), [], '卡顿后 250ms 起 650ms 内可见画面都在 F375–F457');
+      assert.ok(after.length > 5, '没有卡死，还在出帧');
+      assert.equal(await isPaused(), false);
+      await pauseIfPlaying(); await seekFrame(430);
+    }
+    evidence.push(`P2-2 卡顿：三轮卡 1.45 秒，卡顿后 250ms 起的 650ms 里可见镜外帧都是 0（${results.map(r => r.after).join('/')} 帧），始终停在镜 7、继续播放；从卡顿前连续记录时，卡顿刚结束那几次回调里可见镜外帧 ${results.map(r => r.aroundOutside).join('/')} 次（卡顿期间合成器自己往下放，页面救不回，见说明）`);
+    // 卡顿之后，主动换镜和连看照常
+    await strip().getByRole('button', { name: /镜 6/ }).click();
+    await expect(loopButton()).toHaveAttribute('aria-pressed', 'true');
+    await desk().getByRole('button', { name: '播放', exact: true }).click();
+    const rows = await page.evaluate(() => window.__ddTest.record(1800));
+    assert.deepEqual(within(rows, 310, 374).map(r => r.visible), [], '换到镜 6 后只在镜 6 循环');
+    await loopButton().click(); await pauseIfPlaying(); await seekFrame(380);
+    await cutButton().click();
+    await expect.poll(isPaused, { timeout: 4500 }).toBe(true);
+    assert.equal(await frameIs(398), 398, '卡顿后连看照常');
+  });
+
   await check('返回后文件夹、筛选、选中项、滚动位置原样，预览接着离开时的位置；全程最多一个播放器在播', async () => {
     await seekFrame(433);
     await desk().getByRole('button', { name: '返回生成视频' }).click();
