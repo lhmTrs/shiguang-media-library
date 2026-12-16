@@ -35,10 +35,10 @@ function protectedURL(value: string) {
   catch { return ''; }
 }
 
-function MediaContent({target, onPlay, compatibility, onCompatibility, initialTime, onPosition}: {target: MediaView; onPlay?: () => void; compatibility: boolean; onCompatibility?: () => void; initialTime?: number; onPosition?: (seconds: number) => void}) {
+function MediaContent({target, onPlay, compatibility, onCompatibility, initialTime, onPosition, autoPlay = true, videoRef}: {target: MediaView; onPlay?: () => void; compatibility: boolean; onCompatibility?: () => void; initialTime?: number; onPosition?: (seconds: number) => void; autoPlay?: boolean; videoRef?: React.MutableRefObject<HTMLVideoElement | null>}) {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [playbackNotice, setPlaybackNotice] = useState('');
-  const video = useRef<HTMLVideoElement>(null), live = useRef(true);
+  const video = useRef<HTMLVideoElement | null>(null), live = useRef(true);
   const positionCallback = useRef(onPosition); positionCallback.current = onPosition;
   const metadataReady = useRef(false), playAfterMetadata = useRef<() => void>();
   const reportPosition = (element = video.current) => { if (metadataReady.current && element && Number.isFinite(element.currentTime)) positionCallback.current?.(element.currentTime); };
@@ -66,7 +66,8 @@ function MediaContent({target, onPlay, compatibility, onCompatibility, initialTi
           setPlaybackNotice('浏览器未能自动播放，请点击播放或按空格继续。');
       });
     };
-    playAfterMetadata.current = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { if (node?.open) requestPlay(); }); };
+    // autoPlay=false：从导演台返回时沿用暂停状态，只定位不播放。
+    playAfterMetadata.current = () => { cancelAnimationFrame(frame); if (autoPlay) frame = requestAnimationFrame(() => { if (node?.open) requestPlay(); }); };
     const pause = () => { ++intent; element?.pause(); };
     const node = element?.closest('dialog');
     const unbind = node ? bindPlaybackSpace(node, () => {
@@ -93,26 +94,28 @@ function MediaContent({target, onPlay, compatibility, onCompatibility, initialTi
         {playbackNotice ? <p className="media-viewer-loading" role="status">{playbackNotice}</p> : phase === 'loading' && <p className="media-viewer-loading" role="status">正在读取{compatibility ? '兼容预览' : target.kind === 'photo' ? '原图' : '原视频'}…</p>}
         {target.kind === 'photo'
           ? <img src={src} alt={target.name} draggable={false} onLoad={() => update('ready')} onError={() => update('failed')}/>
-          : <video ref={video} src={src} poster={poster || undefined} controls playsInline preload="metadata" aria-label={'原视频：' + target.name}
+          : <video ref={element => { video.current = element; if (videoRef) videoRef.current = element; }} src={src} poster={poster || undefined} controls playsInline preload="metadata" aria-label={'原视频：' + target.name}
             onLoadedMetadata={() => { restorePosition(); update('ready'); if (initialTime !== undefined) playAfterMetadata.current?.(); }} onTimeUpdate={() => reportPosition()} onSeeked={() => reportPosition()} onError={() => { video.current?.pause(); update('failed'); }} onPlay={() => { setPlaybackNotice(''); onPlay?.(); }}/>} 
       </>}
   </div>;
 }
 
-function ViewerContent({target, onPlay, initialTime, onPosition}: {target: MediaView; onPlay?: () => void; initialTime?: number; onPosition?: (seconds: number) => void}) {
+function ViewerContent({target, onPlay, initialTime, onPosition, autoPlay, videoRef}: {target: MediaView; onPlay?: () => void; initialTime?: number; onPosition?: (seconds: number) => void; autoPlay?: boolean; videoRef?: React.MutableRefObject<HTMLVideoElement | null>}) {
   const [compatibility, setCompatibility] = useState(false);
   const retry = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (compatibility) retry.current?.focus({preventScroll: true}); }, [compatibility]);
   return <>
     {compatibility && <div className="media-viewer-compatibility" role="status"><span>兼容预览（缩略图），不是原图。</span><button type="button" ref={retry} onClick={() => setCompatibility(false)}>重试原图</button></div>}
     <MediaContent key={compatibility ? 'compatibility' : 'original'} target={compatibility ? {...target, src: target.compatibilitySrc!} : target}
-      compatibility={compatibility} onPlay={onPlay} initialTime={initialTime} onPosition={onPosition}
+      compatibility={compatibility} onPlay={onPlay} initialTime={initialTime} onPosition={onPosition} autoPlay={autoPlay} videoRef={videoRef}
       onCompatibility={!compatibility && target.kind === 'photo' && protectedURL(target.compatibilitySrc || '') ? () => setCompatibility(true) : undefined}/>
   </>;
 }
 
-export function MediaViewer({target, onClose, onPlay, label = '原图或视频预览', onRepair, repairLabel = '返回原位置核对', initialTime, onPosition}: {
+/** autoPlay / videoRef / headerActions / footerExtra / onKey 都是可选的扩展口（生成视频的打点与“分镜对照”入口用），不传时行为不变。 */
+export function MediaViewer({target, onClose, onPlay, label = '原图或视频预览', onRepair, repairLabel = '返回原位置核对', initialTime, onPosition, autoPlay, videoRef, headerActions, footerExtra, onKey}: {
   target: MediaView; onClose: () => void; onPlay?: () => void; label?: string; onRepair?: () => void; repairLabel?: string; initialTime?: number; onPosition?: (seconds: number) => void;
+  autoPlay?: boolean; videoRef?: React.MutableRefObject<HTMLVideoElement | null>; headerActions?: React.ReactNode; footerExtra?: React.ReactNode; onKey?: (event: React.KeyboardEvent<HTMLDialogElement>) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), backdropDown = useRef(false);
   useEffect(() => {
@@ -130,12 +133,12 @@ export function MediaViewer({target, onClose, onPlay, label = '原图或视频�
     return event.target === event.currentTarget && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom);
   };
   return createPortal(<dialog ref={dialog} className="media-viewer" aria-label={label} onClose={() => { if (!dialog.current?.open) onClose(); }}
-    onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}
+    onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); else onKey?.(event); }}
     onCancel={event => { event.preventDefault(); onClose(); }}
     onPointerDown={event => { backdropDown.current = outside(event); }}
     onClick={event => { if (backdropDown.current && outside(event)) onClose(); backdropDown.current = false; }}>
-    <header><strong title={target.name}>{target.name}</strong><button type="button" autoFocus aria-label="关闭媒体预览" onClick={onClose}><X size={22}/></button></header>
-    <ViewerContent key={target.key + ':' + target.src + ':' + target.reason} target={target} onPlay={onPlay} initialTime={initialTime} onPosition={onPosition}/>
-    <footer><span>{target.kind === 'video' ? '空格播放 / 暂停；' : ''}按 Esc、关闭按钮或点击窗口外侧关闭</span>{onRepair && <button type="button" onClick={() => { onClose(); onRepair(); }}>{repairLabel}</button>}</footer>
+    <header><strong title={target.name}>{target.name}</strong>{headerActions}<button type="button" autoFocus aria-label="关闭媒体预览" onClick={onClose}><X size={22}/></button></header>
+    <ViewerContent key={target.key + ':' + target.src + ':' + target.reason} target={target} onPlay={onPlay} initialTime={initialTime} onPosition={onPosition} autoPlay={autoPlay} videoRef={videoRef}/>
+    <footer><span>{target.kind === 'video' ? '空格播放 / 暂停；' : ''}按 Esc、关闭按钮或点击窗口外侧关闭</span>{footerExtra}{onRepair && <button type="button" onClick={() => { onClose(); onRepair(); }}>{repairLabel}</button>}</footer>
   </dialog>, document.body);
 }

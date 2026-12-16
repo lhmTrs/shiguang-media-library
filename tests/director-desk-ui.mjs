@@ -1,0 +1,357 @@
+// 分镜导演台前端第一批：真实应用（npm run build 后的 dist）+ 合成视频的界面检查。
+// - 视频全部由 ffmpeg 现场生成，每帧左上角用 10 个黑白方块编码自己的帧号；检查时从画面像素读回帧号，和界面显示的帧号逐帧对照。
+// - 当次原文、切点、帧时间表来自前端适配层的合成样例（本机开关 shiguang.directorDesk.fixture=1），后端接口尚未接通。
+// - 不接触真实库、真实素材、真实模型；服务用临时数据目录和临时端口，结束后正常停止。
+// 用法：npm run build && MEDIA_DISABLE_DESKTOP_NATIVE=1 node tests/director-desk-ui.mjs
+//   DD_SHOTS=<目录> 时另存六套主题截图（目录不在仓库里）。
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { selectProjectInBar } from './helpers/path-bar.mjs';
+import { chromium, expect } from '@playwright/test';
+
+const root = path.resolve(import.meta.dirname, '..');
+const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'director-desk-ui-'))), clips = path.join(temp, '合成视频'); await fs.mkdir(clips);
+const ffmpeg = process.env.FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg', ffprobe = process.env.FFPROBE_PATH || '/opt/homebrew/bin/ffprobe';
+const shots = process.env.DD_SHOTS || '';
+const run = (cmd, args) => { const r = spawnSync(cmd, args, { maxBuffer: 64 << 20 }); assert.equal(r.status, 0, r.stderr?.toString()); return r.stdout.toString(); };
+// 帧号编码带：320×32，10 位，每位 32 像素宽；白为 1。
+const band = "[1]geq=lum='255*mod(floor(N/pow(2,floor(X/32))),2)':cb=128:cr=128[b];[0][b]overlay=0:0,format=yuv420p";
+const sources = ['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=24', '-f', 'lavfi', '-i', 'color=c=black:s=320x32:r=24'];
+async function makeCfr() { // 恒定 24fps、529 帧（画面止于 22.042 秒），音轨更长（容器止于画面之后）
+  const file = path.join(clips, '导演台样片_恒定24.mp4');
+  run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...sources, '-f', 'lavfi', '-i', 'sine=f=440:d=22.2', '-filter_complex', band + '[v]', '-map', '[v]', '-map', '2', '-frames:v', '529', '-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac', file]);
+  return file;
+}
+async function makeVfr() { // 变帧率：前 200 帧 1/24 秒，接着 100 帧 1/12 秒，最后 60 帧 1/30 秒
+  const file = path.join(clips, '导演台样片_变帧率.mp4');
+  run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...sources, '-filter_complex', band + ",settb=1/600,setpts='(if(lt(N,200),N/24,if(lt(N,300),200/24+(N-200)/12,200/24+100/12+(N-300)/30)))/TB'[v]", '-map', '[v]', '-frames:v', '360', '-fps_mode', 'passthrough', '-enc_time_base', '1:600', '-video_track_timescale', '600', '-c:v', 'libx264', '-preset', 'veryfast', file]);
+  const probe = JSON.parse(run(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time:stream=duration', '-of', 'json', file]));
+  const frameTimes = probe.frames.map(f => Number(f.pts_time)).filter(Number.isFinite);
+  for (let i = 1; i < frameTimes.length; i++) assert.ok(frameTimes[i] > frameTimes[i - 1], '合成变帧率样片的时间戳必须递增');
+  return { file, timeline: { mode: 'vfr', verified: true, frameTimes, endTime: Number(probe.streams[0].duration) } };
+}
+async function filler(name, color) {
+  const file = path.join(clips, name);
+  run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=96x64:r=8:d=1`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-threads', '1', file]);
+  return file;
+}
+
+const socket = net.createServer(); await new Promise(r => socket.listen(0, '127.0.0.1', r)); const port = socket.address().port; await new Promise(r => socket.close(r)); const origin = 'http://127.0.0.1:' + port;
+let logs = '', browser, page, cookie, token, passed = false; const checks = [], errors = [], evidence = [];
+const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal_item'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', SHIGUANG_AUDIO_ANALYSIS: '0', MEDIA_DISABLE_DESKTOP_NATIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+child.stdout.on('data', b => logs += b); child.stderr.on('data', b => logs += b); const exited = new Promise(r => child.once('exit', r));
+async function api(p, body, method) {
+  const binary = Buffer.isBuffer(body);
+  const response = await fetch(origin + '/api' + p, { method: method ?? (body ? 'POST' : 'GET'), headers: { cookie, origin, 'x-local-token': token, 'content-type': binary ? 'application/octet-stream' : 'application/json' }, body: binary ? body : body ? JSON.stringify(body) : undefined });
+  const data = await response.json(); if (!response.ok) throw Object.assign(Error(data.error || response.status), { data }); return data;
+}
+async function check(name, fn) { await fn(); checks.push(name); console.log('PASS ' + name); }
+let projectId; const pv = suffix => `/project-videos/projects/${encodeURIComponent(projectId)}${suffix}`;
+async function seedVideo(file, folderId) {
+  const bytes = await fs.readFile(file), requestId = crypto.randomUUID();
+  await api(pv('/imports'), { requestId, folderId, fileName: path.basename(file), bytes: bytes.length, prompt: { mode: 'none' } });
+  let receipt = await api(pv(`/imports/${requestId}/content`), bytes, 'PUT');
+  for (let i = 0; i < 50 && receipt.status !== 'ready'; i++) { await new Promise(r => setTimeout(r, 200)); receipt = await api(pv(`/imports/${requestId}`)); }
+  assert.equal(receipt.status, 'ready'); return receipt.videoId;
+}
+
+// ---- 页面里的读帧工具：从画面像素读回帧号；记录同时在播的视频数 ----
+function pageTools() {
+  const decode = source => {
+    const w = source.videoWidth || source.displayWidth || source.width, h = source.videoHeight || source.displayHeight || source.height; if (!w || !h) return -1;
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, w, h); const sx = w / 640, sy = h / 360; let n = 0;
+    for (let k = 0; k < 10; k++) { const p = ctx.getImageData(Math.round((32 * k + 16) * sx), Math.round(16 * sy), 1, 1).data; if (p[0] > 128) n |= 1 << k; }
+    return n;
+  };
+  const audit = { max: 0, samples: 0 };
+  setInterval(() => { const n = [...document.querySelectorAll('video')].filter(v => !v.paused && !v.ended).length; audit.max = Math.max(audit.max, n); audit.samples++; }, 4);
+  window.__ddTest = {
+    audit,
+    deskVideo: () => document.querySelector('.dd-stage video'),
+    shown() { const v = this.deskVideo(); return v ? decode(v) : -1; },
+    previewShown() { const v = document.querySelector('dialog.media-viewer video'); return v ? decode(v) : -1; },
+    async record(ms) {
+      const v = this.deskVideo(), cover = document.querySelector('.dd-cover'), out = []; let live = true;
+      const cb = (_now, meta) => {
+        if (!live) return; const on = cover.dataset.visible === 'true';
+        // 同一时刻取一帧 VideoFrame：它自带的时间戳和像素里的帧号应当一致（导演台的盖板靠这个核对）
+        let still = null, stillTs = null, stillFrame = -1; try { still = new VideoFrame(v); stillTs = still.timestamp / 1e6; stillFrame = decode(still); } catch {} finally { still?.close(); }
+        out.push({ t: meta.mediaTime, cover: on, visible: on ? decode(cover) : decode(v), under: decode(v), stillTs, stillFrame }); v.requestVideoFrameCallback(cb);
+      };
+      v.requestVideoFrameCallback(cb); await new Promise(r => setTimeout(r, ms)); live = false; return out;
+    },
+  };
+}
+
+const work = () => page.getByRole('region', { name: '项目生成视频' }), library = () => work().getByRole('region', { name: '视频列表' });
+const card = name => work().locator('.pv-card[data-video-id]').filter({ has: page.locator('strong', { hasText: name }) });
+const desk = () => page.getByRole('dialog', { name: '分镜导演台' }), preview = () => page.locator('dialog.media-viewer');
+const frameLabel = () => desk().getByTestId('dd-frame');
+const shotTitle = () => desk().locator('.dd-shot-head h2');
+async function frameIs(n) { await expect(frameLabel()).toHaveText(new RegExp(`^F${n}\\b`)); return page.evaluate(() => window.__ddTest.shown()); }
+async function seekFrame(n) { await desk().getByRole('slider', { name: '定位到帧' }).fill(String(n)); return frameIs(n); }
+const deskParams = () => new URL(page.url()).searchParams;
+
+try {
+  const cfrFile = await makeCfr(), vfr = await makeVfr();
+  await expect.poll(() => logs, { timeout: 25000 }).toContain(origin);
+  const sessionResponse = await fetch(origin + '/api/session'), session = await sessionResponse.json(); cookie = sessionResponse.headers.get('set-cookie').split(';')[0]; token = session.token;
+  projectId = (await api('/projects', { name: '导演台合成样片' })).id;
+  await api(pv('/folders'), { requestId: crypto.randomUUID(), parentId: 'root', name: '第一场' });
+  const scene = (await api(pv('?folderId=all'))).folders.find(f => f.name === '第一场').id;
+  const colors = ['green', 'brown', 'gray', 'navy', 'purple', 'olive', 'teal', 'maroon', 'orange', 'pink'];
+  for (const [i, color] of colors.entries()) await seedVideo(await filler(`导演台填充_${String(i + 1).padStart(2, '0')}.mp4`, color), scene);
+  const cfrId = await seedVideo(cfrFile, scene), vfrId = await seedVideo(vfr.file, scene);
+
+  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 760 } });
+  await context.addInitScript(() => { localStorage.setItem('shiguang.refreshSeconds', '0'); if (!sessionStorage.getItem('dd-flag-set')) { localStorage.setItem('shiguang.directorDesk.fixture', '1'); sessionStorage.setItem('dd-flag-set', '1'); } });
+  await context.addInitScript(pageTools);
+  page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
+  await page.goto(origin + '/#/project-videos'); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
+  await work().getByRole('button', { name: '第一场', exact: true }).click();
+  await work().getByRole('searchbox', { name: '搜索视频' }).fill('导演台');
+  await expect(card('导演台样片_恒定24')).toHaveCount(1);
+  await card('导演台样片_恒定24').scrollIntoViewIfNeeded();
+  const scrollBefore = await library().evaluate(el => { if (el.scrollTop === 0 && el.scrollHeight > el.clientHeight) el.scrollTop = Math.min(24, el.scrollHeight - el.clientHeight); return el.scrollTop; });
+
+  await check('普通预览：按 M 打点，播放不停、不弹表单', async () => {
+    await card('导演台样片_恒定24').dblclick();
+    await expect(preview()).toBeVisible();
+    await expect.poll(() => preview().locator('video').evaluate(v => !v.paused && v.currentTime > 1.2), { timeout: 15000 }).toBe(true);
+    await page.keyboard.press('m');
+    await expect(preview().locator('.pv-review-marks')).toContainText('已打 1 处');
+    assert.equal(await preview().locator('video').evaluate(v => v.paused), false, '打点后仍在播放');
+    assert.equal(await page.locator('dialog[open]').count(), 1, '没有弹出别的表单或窗口');
+    await page.waitForTimeout(400); await page.keyboard.press('m');
+    await expect(preview().locator('.pv-review-marks')).toContainText('已打 2 处');
+  });
+
+  let enteredAt = 0;
+  await check('点「分镜对照」进入同窗口导演台：沿用位置、播放状态和打点，列表不卸载，不双声', async () => {
+    enteredAt = await preview().locator('video').evaluate(v => v.currentTime);
+    await preview().getByRole('button', { name: '分镜对照' }).click();
+    await expect(desk()).toBeVisible(); await expect(preview()).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => { const v = window.__ddTest.deskVideo(); return !!v && !v.paused; }), { timeout: 10000 }).toBe(true);
+    const deskTime = await page.evaluate(() => window.__ddTest.deskVideo().currentTime);
+    assert.ok(deskTime >= enteredAt - 0.05 && deskTime < enteredAt + 1.5, `导演台接着预览的位置：预览 ${enteredAt.toFixed(3)}，导演台 ${deskTime.toFixed(3)}`);
+    await expect(desk().getByRole('list', { name: '本次打点' }).getByRole('button')).toHaveCount(2);
+    assert.equal(deskParams().get('deskVideo'), cfrId);
+    assert.equal(await card('导演台样片_恒定24').count(), 1, '列表仍在页面里');
+    // 进入即对照：当前镜的原分镜和当次实发提示词无需点击就展开
+    await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toBeVisible();
+    await expect(desk().getByRole('region', { name: '当次实发提示词' }).locator('pre')).toBeVisible();
+    evidence.push(`进入：预览 ${enteredAt.toFixed(3)} s → 导演台 ${deskTime.toFixed(3)} s，继续播放`);
+  });
+
+  await check('恒定 24fps：定位到帧中点，界面帧号与画面像素逐帧一致（含两处跨切点）', async () => {
+    await desk().getByRole('button', { name: '暂停' }).click();
+    const rows = [];
+    for (const n of [0, 1, 100, 347, 348, 374, 375, 433, 457, 458, 527, 528]) { const shown = await seekFrame(n); rows.push(`F${n}→画面${shown}`); assert.equal(shown, n, `定位 F${n} 实际显示 ${shown}`); }
+    evidence.push('定位：' + rows.join('，'));
+    await seekFrame(374); await expect(shotTitle()).toContainText('镜 6');
+    await page.keyboard.press('ArrowRight'); assert.equal(await frameIs(375), 375); await expect(shotTitle()).toContainText('镜 7');
+    await page.keyboard.press('ArrowLeft'); assert.equal(await frameIs(374), 374); await expect(shotTitle()).toContainText('镜 6');
+    await seekFrame(457); await expect(shotTitle()).toContainText('镜 7');
+    await page.keyboard.press('ArrowRight'); assert.equal(await frameIs(458), 458); await expect(shotTitle()).toContainText('镜 8');
+    await desk().getByRole('button', { name: '上一帧' }).click(); assert.equal(await frameIs(457), 457); await expect(shotTitle()).toContainText('镜 7');
+    evidence.push('跨切点：F374/F375 分属镜 6/镜 7，F457/F458 分属镜 7/镜 8，逐帧前后与画面一致');
+  });
+
+  await check('镜条点入跳到实际首帧；末帧按钮、观察里的时刻可点到目标帧并暂停', async () => {
+    await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 7/ }).click();
+    assert.equal(await frameIs(375), 375);
+    await expect(desk().getByRole('navigation', { name: '镜条' }).locator('[aria-current=true]')).toContainText('镜 7');
+    await desk().getByRole('button', { name: '末帧 F457' }).click(); assert.equal(await frameIs(457), 457);
+    await desk().getByRole('button', { name: 'F433' }).click(); assert.equal(await frameIs(433), 433);
+    assert.equal(await page.evaluate(() => window.__ddTest.deskVideo().paused), true);
+    // 15.25 秒的观察：校正后属于镜 6（计划时段是镜 7）
+    await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 6/ }).click();
+    await desk().getByRole('button', { name: '00:15.250' }).click();
+    assert.equal(await frameIs(366), 366); await expect(shotTitle()).toContainText('镜 6');
+    // 按计划估算的镜标出来
+    await expect(desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 1/ })).toContainText('按计划估算');
+  });
+
+  await check('右栏：缺稿明确标「缺」，切镜后两段原文跟着换且不串版', async () => {
+    await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 3/ }).click();
+    await expect(desk().getByRole('region', { name: '当次实发提示词' })).toContainText('缺');
+    await expect(desk().getByRole('region', { name: '原分镜' }).locator('pre')).toContainText('旧灯笼');
+    await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 8/ }).click();
+    await expect(desk().getByRole('region', { name: '原分镜' })).toContainText('缺');
+    await expect(desk().getByRole('region', { name: '当次实发提示词' }).locator('pre')).toContainText('steps through the door');
+    await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 7/ }).click();
+    await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('审片人甲');
+    await expect(desk().getByRole('region', { name: '已有观察与判断' })).toContainText('原因推测');
+  });
+
+  for (const rate of [1, 2]) await check(`单镜循环（${rate}×）：镜 7 循环不混入镜 8 的帧`, async () => {
+    await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 7/ }).click();
+    await frameIs(375);
+    await desk().getByRole('combobox', { name: '倍速' }).selectOption(String(rate));
+    if (!(await desk().getByRole('button', { name: '单镜循环' }).getAttribute('aria-pressed') === 'true')) await desk().getByRole('button', { name: '单镜循环' }).click();
+    await desk().getByRole('button', { name: '播放' }).click();
+    const rows = await page.evaluate(ms => window.__ddTest.record(ms), Math.round(8000 / rate) + 600);
+    await desk().getByRole('button', { name: '暂停' }).click();
+    const visible = rows.map(r => r.visible), wraps = rows.filter((r, i) => i && rows[i - 1].visible >= 450 && r.visible <= 385).length;
+    const outside = visible.filter(f => f < 375 || f > 457);
+    // 测试自己在画面回调里取像素也有延迟：取到的可能比回调报的帧晚一帧（快放时更常见），但绝不会更早。
+    const expected = r => Math.floor(r.t * 24 + 1e-3);
+    const behind = rows.filter(r => !r.cover && r.under < expected(r)), late = rows.filter(r => !r.cover && r.under === expected(r) + 1).length;
+    const mismatch = rows.filter(r => !r.cover && r.under > expected(r) + 1).concat(behind);
+    assert.deepEqual(outside, [], `循环中露出了镜外帧：${outside.slice(0, 10).join(',')}`);
+    assert.ok(wraps >= 2, `应至少回绕两次，实际 ${wraps}`);
+    // 1× 时首尾两帧都播到；快放时为了不露出镜外帧，最后一帧可能来不及显示（提前一帧回绕）。
+    assert.ok(visible.includes(375) && Math.max(...visible) >= (rate > 1 ? 455 : 457), `本镜首尾都播到，实际最晚 F${Math.max(...visible)}`);
+    // 回调里现取像素有延迟（快放、机器忙时可能晚一两帧），只在 1× 时要求一致；2× 只报告数字。
+    if (rate === 1) assert.deepEqual(mismatch.slice(0, 5), [], '画面时间戳推出的帧号与像素一致（容许测试取像素晚一帧）');
+    const stills = rows.filter(r => r.stillTs !== null), stillBad = stills.filter(r => r.stillFrame !== Math.floor(r.stillTs * 24 + 1e-3));
+    assert.deepEqual(stillBad.slice(0, 5), [], 'VideoFrame 自带的时间戳与它的像素帧号一致（盖板核对的依据）');
+    const hidden = rows.filter(r => r.cover && (r.under < 375 || r.under > 457)).length;
+    evidence.push(`循环 ${rate}×：呈现 ${rows.length} 帧，可见范围 F${Math.min(...visible)}–F${Math.max(...visible)}，回绕 ${wraps} 次，被盖板挡住的镜外解码帧 ${hidden} 次，可见镜外帧 0；回调里现取像素晚一帧 ${late} 帧、晚两帧及以上 ${mismatch.length} 帧；VideoFrame 时间戳与像素逐帧一致 ${stills.length}/${stills.length}`);
+    await desk().getByRole('button', { name: '单镜循环' }).click();
+    await desk().getByRole('combobox', { name: '倍速' }).selectOption('1');
+  });
+
+  await check('连看切点两侧：从切点前 1 秒播到后 1 秒，停在最后一帧', async () => {
+    await seekFrame(380);
+    await desk().getByRole('button', { name: '连看切点' }).click();
+    const rows = await page.evaluate(() => window.__ddTest.record(2600));
+    const seen = rows.map(r => r.under);
+    assert.ok(seen.includes(374) && seen.includes(375), '播到了切点两侧的 F374 和 F375');
+    assert.ok(Math.min(...seen) >= 351, `从 F351 起播，实际最早 F${Math.min(...seen)}`);
+    assert.equal(await frameIs(398), 398, '停在 F398（切点后 1 秒前的最后一帧）');
+    evidence.push(`连看切点 F374|F375：播放 F${Math.min(...seen)}–F${Math.max(...seen)}，停在 F398`);
+  });
+
+  await check('从本镜开头播', async () => {
+    await seekFrame(400);
+    await desk().getByRole('button', { name: '从本镜开头' }).click();
+    const rows = await page.evaluate(() => window.__ddTest.record(500));
+    assert.equal(rows[0]?.under, 375, `从 F375 开始，实际 F${rows[0]?.under}`);
+    await desk().getByRole('button', { name: '暂停' }).click();
+  });
+
+  await check('返回后文件夹、筛选、选中项、滚动位置原样，预览接着离开时的位置；全程最多一个播放器在播', async () => {
+    await seekFrame(433);
+    await desk().getByRole('button', { name: '返回生成视频' }).click();
+    await expect(desk()).toHaveCount(0); await expect(preview()).toBeVisible();
+    await expect.poll(() => preview().locator('video').evaluate(v => v.readyState >= 2 && v.paused)).toBe(true);
+    const shown = await page.evaluate(() => window.__ddTest.previewShown());
+    assert.equal(shown, 433, `预览接着 F433，实际 ${shown}`);
+    await preview().getByRole('button', { name: '关闭媒体预览' }).click();
+    await expect(work().getByRole('button', { name: '第一场', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(work().getByRole('searchbox', { name: '搜索视频' })).toHaveValue('导演台');
+    await expect(card('导演台样片_恒定24')).toHaveClass(/pv-selected/);
+    const scrollAfter = await library().evaluate(el => el.scrollTop);
+    evidence.push(`列表滚动：进入前 ${scrollBefore}px，返回后 ${scrollAfter}px`);
+    assert.equal(scrollAfter, scrollBefore, '列表滚动位置不变');
+    const audit = await page.evaluate(() => window.__ddTest.audit);
+    assert.equal(audit.max, 1, `同时在播的视频最多 ${audit.max} 个`);
+    evidence.push(`双声检查：每 4ms 采样 ${audit.samples} 次，同时在播最多 ${audit.max} 个`);
+  });
+
+  await check('后退离开导演台回到预览；前进回到同一帧', async () => {
+    await card('导演台样片_恒定24').dblclick(); await expect(preview()).toBeVisible();
+    await preview().getByRole('button', { name: '分镜对照' }).click(); await expect(desk()).toBeVisible();
+    await desk().getByRole('button', { name: '暂停' }).click().catch(() => {});
+    await seekFrame(222); await expect.poll(() => deskParams().get('deskFrame')).toBe('222');
+    await page.goBack(); await expect(desk()).toHaveCount(0); await expect(preview()).toBeVisible();
+    assert.equal(deskParams().get('deskVideo'), null, '后退后地址不再带导演台');
+    await page.goForward(); await expect(desk()).toBeVisible(); await expect(preview()).toHaveCount(0);
+    assert.equal(await frameIs(222), 222);
+  });
+
+  await check('地址栏带视频 ID 和当前帧；刷新回到同一帧（含切换到这条视频所在的项目）', async () => {
+    await seekFrame(433);
+    await expect.poll(() => deskParams().get('deskFrame')).toBe('433');
+    assert.equal(deskParams().get('deskVideo'), cfrId);
+    await api('/projects', { name: '后建的别的项目' }); // 项目按更新时间倒序，刷新后页面默认会选中它
+    const firstProject = (await api('/projects'))[0]?.id;
+    assert.notEqual(firstProject, projectId, '刷新后页面默认选中的应是另一个项目');
+    evidence.push('刷新：页面默认选中另一个项目，按地址切回样片所在项目后打开导演台，停在同一帧');
+    await page.reload(); await expect(desk()).toBeVisible();
+    assert.equal(await frameIs(433), 433);
+    await expect(shotTitle()).toContainText('镜 7');
+  });
+
+  await check('变帧率：只认逐帧时间表，界面帧号与画面像素一致（含帧率变化处）', async () => {
+    if (await desk().count()) { await desk().getByRole('button', { name: '返回生成视频' }).click(); await expect(desk()).toHaveCount(0); }
+    if (await preview().count()) await preview().getByRole('button', { name: '关闭媒体预览' }).click();
+    await work().getByRole('button', { name: '第一场', exact: true }).click(); await expect(card('导演台样片_变帧率')).toHaveCount(1);
+    await page.evaluate(timeline => { window.__shiguangDirectorDeskFixture = { timeline, segments: [
+      { key: 'v1', cutStatus: 'verified', startFrame: 0, endFrame: 200, shotKeys: ['sb-01'], label: '一' },
+      { key: 'v2', cutStatus: 'verified', startFrame: 200, endFrame: 300, shotKeys: ['sb-02'], label: '二' },
+      { key: 'v3', cutStatus: 'verified', startFrame: 300, endFrame: 360, shotKeys: ['sb-03'], label: '三' }] }; }, vfr.timeline);
+    await card('导演台样片_变帧率').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /分镜对照/ }).click(); await expect(desk()).toBeVisible();
+    await desk().getByRole('button', { name: '暂停' }).click().catch(() => {});
+    const rows = [];
+    for (const n of [0, 199, 200, 201, 250, 299, 300, 330, 359]) { const shown = await seekFrame(n); rows.push(`F${n}→${shown}`); assert.equal(shown, n, `VFR 定位 F${n} 实际 ${shown}`); }
+    await seekFrame(199); await page.keyboard.press('ArrowRight'); assert.equal(await frameIs(200), 200); await expect(shotTitle()).toContainText('镜 2');
+    const avg = vfr.timeline.frameTimes.length / vfr.timeline.endTime, mid330 = (vfr.timeline.frameTimes[330] + vfr.timeline.frameTimes[331]) / 2;
+    evidence.push(`变帧率：${rows.join('，')}；若按平均帧率 ${avg.toFixed(2)}fps 推算，F330 会被算成 F${Math.floor(mid330 * avg)}`);
+    await desk().getByRole('button', { name: '返回生成视频' }).click(); await expect(desk()).toHaveCount(0);
+    await page.evaluate(() => { delete window.__shiguangDirectorDeskFixture; });
+    await preview().getByRole('button', { name: '关闭媒体预览' }).click().catch(() => {});
+  });
+
+  if (shots) await check('六套主题截图（生成视频、导演台、返回后的预览）', async () => {
+    await fs.mkdir(shots, { recursive: true });
+    const themes = ['forest', 'dark', 'midnight', 'sepia', 'graphite', 'ocean'];
+    const deskUrl = `${origin}/?deskProject=${projectId}&deskVideo=${cfrId}&deskFrame=433#/project-videos`;
+    await page.goto(origin + '/#/project-videos'); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
+    await work().getByRole('button', { name: '第一场', exact: true }).click(); await expect(card('导演台样片_恒定24')).toHaveCount(1);
+    for (const [i, theme] of themes.entries()) {
+      await page.evaluate(t => { localStorage.setItem('shiguang.theme', t); document.documentElement.dataset.theme = t; }, theme);
+      await card('导演台样片_恒定24').click();
+      await page.screenshot({ path: path.join(shots, `${i + 1}-${theme}-1-生成视频.png`) });
+      await card('导演台样片_恒定24').dblclick(); await expect(preview()).toBeVisible();
+      await preview().getByRole('button', { name: '分镜对照' }).click(); await expect(desk()).toBeVisible();
+      await desk().getByRole('button', { name: '暂停' }).click().catch(() => {});
+      await seekFrame(433);
+      await expect(desk().locator('.dd-cover')).toHaveAttribute('data-visible', 'false');
+      await page.mouse.move(0, 0); await page.waitForTimeout(400); // 等按钮的过渡动画结束再截图
+      await page.screenshot({ path: path.join(shots, `${i + 1}-${theme}-2-导演台.png`) });
+      await desk().getByRole('button', { name: '单镜循环' }).focus(); await page.keyboard.press('Enter');
+      await desk().getByRole('navigation', { name: '镜条' }).getByRole('button', { name: /镜 6/ }).hover();
+      await page.screenshot({ path: path.join(shots, `${i + 1}-${theme}-2b-导演台-循环开-悬停.png`) });
+      await desk().getByRole('button', { name: '返回生成视频' }).click(); await expect(preview()).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.__ddTest.previewShown())).toBe(433);
+      await page.screenshot({ path: path.join(shots, `${i + 1}-${theme}-3-返回后的预览.png`) });
+      await preview().getByRole('button', { name: '关闭媒体预览' }).click();
+    }
+    await page.evaluate(() => localStorage.setItem('shiguang.theme', 'forest'));
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h }); await page.goto(deskUrl); await expect(desk()).toBeVisible(); await frameIs(433); await page.waitForTimeout(400);
+      await page.screenshot({ path: path.join(shots, `7-forest-导演台-${w}x${h}.png`) });
+    }
+    await page.setViewportSize({ width: 1440, height: 760 });
+  });
+
+  await check('后端未接通时：不显示帧号只显示时间并标「估算」，原文标缺', async () => {
+    await page.evaluate(() => localStorage.removeItem('shiguang.directorDesk.fixture'));
+    await page.goto(`${origin}/?deskProject=${projectId}&deskVideo=${cfrId}&deskTime=18.042#/project-videos`);
+    await expect(desk()).toBeVisible();
+    await expect(desk().getByText('估算', { exact: true })).toBeVisible();
+    await expect(frameLabel()).toHaveCount(0);
+    await expect(desk().getByText('当次原文还没有来源')).toBeVisible();
+    await expect(desk().getByText('合成样例数据')).toHaveCount(0);
+    if (shots) await page.screenshot({ path: path.join(shots, '8-forest-导演台-后端未接通.png') });
+  });
+
+  assert.deepEqual(errors, []);
+  passed = true;
+} finally {
+  if (evidence.length) { console.log('\n证据：'); for (const line of evidence) console.log(' - ' + line); }
+  if (!passed) { console.log('SERVER LOG TAIL:\n' + logs.slice(-3000)); if (page && shots) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {}); }
+  await browser?.close();
+  child.kill('SIGTERM'); await exited;
+  await fs.rm(temp, { recursive: true, force: true });
+}
+console.log(`\n${checks.length} checks passed`);
