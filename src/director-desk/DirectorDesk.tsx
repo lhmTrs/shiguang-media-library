@@ -3,18 +3,24 @@ import {createPortal} from 'react-dom';
 import {AlertTriangle, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Flag, Pause, Play, RefreshCw, Repeat, ScanLine, SkipBack, SkipForward, StepBack} from 'lucide-react';
 import {FramePlayer, frameCallbackSupported, type FramePlayerHandle, type PlayerPosition, type PlayRange} from './FramePlayer';
 import {firstFrameFrom, formatFrame, formatTime, frameAt, frameCount, frameStart, nearestCut, normalizeTimeline, resolutionAt, resolveSegments, videoEnd, type ResolvedSegment} from './frame-model.mjs';
-import {precisionLabel, uniqueNotes} from './desk-adapter.mjs';
+import {useShotThumbnails} from './shotThumbnails';
+import {ReviewPanel} from './ReviewPanel';
+import {versionPath} from './reviewClient';
+import {pages,type SavedNote} from './reviewModel';
+import {precisionLabel, uniqueNotes,deskNote,seconds} from './desk-adapter.mjs';
 import type {DeskData, DeskImage, DeskNote, DeskShot, DeskText, DeskVideo, DirectorDeskApi, ReviewMark, WatchReason} from './types';
 import './director-desk.css';
 
 export type DeskExit = {time: number; frame: number | null; playing: boolean};
 /** 按 M 那一刻的证据：帧号和内容版本只在“播的确是这一版”且读到实际呈现帧时才给（勘误第 5、13、17 条）。 */
 export type MarkEvidence = {time: number; observedFrameIndex: number | null; frameObservation: 'presented' | 'unknown';
+  snapshotId?:string|null;mappingId?:string|null;
   contentVersionId: string | null; timingRevision: string | null; preparationOperationId: string | null};
 type Props = {
   video: DeskVideo; api: DirectorDeskApi;
   initial: {frame: number | null; time: number | null; playing: boolean};
   /** 按确认的内容版本取本地点：current 是这一版（或未核对时同源修订的待核点），others 是同源的其他点。 */
+  onSaved:(id:string)=>void;
   marksFor: (contentVersionId: string | null) => {current: ReviewMark[]; others: ReviewMark[]};
   storageError: string | null;
   onMark: (evidence: MarkEvidence) => void;
@@ -79,7 +85,7 @@ function segmentLabel(seg: ResolvedSegment) {
 }
 
 /** 分镜导演台：叠在生成视频列表上面的同窗口全屏层，只读对照当次原文。 */
-export function DirectorDesk({video, api, initial, marksFor, storageError, onMark, onPosition, onClose}: Props) {
+export function DirectorDesk({video, api, initial, onSaved, marksFor, storageError, onMark, onPosition, onClose}: Props) {
   const dialog = useRef<HTMLDialogElement>(null), player = useRef<FramePlayerHandle>(null);
   const [data, setData] = useState<DeskData | null>(null), [error, setError] = useState('');
   const [position, setPosition] = useState<PlayerPosition>({time: initial.time ?? 0, frame: null, playing: false, exact: false});
@@ -92,6 +98,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const positionRef = useRef(position); positionRef.current = position;
   const closeRef = useRef(onClose); closeRef.current = onClose;
   // 每次“重新打开对照”都重走一遍入口和准备；播放器不卸载，接着放。
+  const refreshVersion=useRef<string|null>(null);
   const [openKey, setOpenKey] = useState(0), [retryTiming, setRetryTiming] = useState(false), [mounted, setMounted] = useState(false);
   /** 实际读成功的地址、读失败的版本地址（勘误第 5 条：对照要等版本地址真的放得出来）。 */
   const [loadedUrls, setLoadedUrls] = useState<string[]>([]), [failedVersionUrl, setFailedVersionUrl] = useState('');
@@ -99,7 +106,15 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   useEffect(() => {
     const controller = new AbortController();
     setError(''); setFailedVersionUrl('');
-    api.open(video, value => { setData(value); setMounted(true); }, controller.signal, {initialTime: positionRef.current.time || initial.time || 0, retryTiming})
+    // A metadata save must not replace the decoder with the unverified preview while the same version is re-read.
+    const pinned=refreshVersion.current;
+    api.open(video, value => {
+      if(pinned && value.status.phase==='checking')return;
+      if(pinned && value.status.phase==='ready' && value.status.contentVersionId===pinned &&
+        ['not_requested','pending'].includes(value.status.timing))return;
+      refreshVersion.current=null;
+      setData(value);setMounted(true);
+    }, controller.signal, {initialTime: positionRef.current.time || initial.time || 0, retryTiming})
       .catch(e => { if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : String(e)); setMounted(true); } });
     return () => controller.abort();
   }, [api, video.id, video.revision, openKey]);
@@ -116,7 +131,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const playUrl = versionUrl && !versionFailed ? versionUrl : video.mediaUrl;
   const mediaConfirmed = !!versionUrl && !versionFailed && loadedUrls.includes(absolute(versionUrl));
   /** 能对照：原文就位，且播放器确实在放这一内容版本。否则只看片：不显示原文、不做帧映射、不把点归到版本。 */
-  const compare = status?.phase === 'ready' && mediaConfirmed;
+  const compare = !error && status?.phase === 'ready' && mediaConfirmed;
   const watchReason: WatchReason | null = status?.phase === 'watch-only' ? status.reason : versionFailed ? 'media-unverified' : null;
 
   const timeline = useMemo(() => compare ? normalizeTimeline(data?.timeline) : null, [data, compare]);
@@ -124,6 +139,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const shotByKey = useMemo(() => new Map((data?.shots || []).map(shot => [shot.shotKey, shot])), [data]);
   const resolution = resolutionAt(segments, position.frame, position.time);
   const current = resolution.indices.length === 1 ? resolution.indices[0] : -1;
+  const strip=useShotThumbnails(compare&&data?.client?versionUrl:'',segments,timeline,current);
   const segment = current >= 0 ? segments[current] : undefined;
   const shotsOf = (index: number) => (data?.segments[index]?.shotKeys || []).map(key => shotByKey.get(key)).filter((shot): shot is DeskShot => !!shot);
   const shots = current >= 0 ? shotsOf(current) : [];
@@ -196,9 +212,26 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
     player.current.playOnce({startFrame, endFrame, startTime: frameStart(timeline, startFrame), endTime: frameStart(timeline, endFrame)});
   };
   const cutTarget = timeline && segments.length ? nearestCut(segments, position.frame ?? frameAt(timeline, position.time)) : -1;
+  const [chosen,setChosen]=useState('');
+  const [saved,setSaved]=useState<SavedNote[]>([]);
+  const [notesReady,setReady]=useState(false),[noteError,setNoteError]=useState('');
+  const [readKey,readAgain]=useState(0);
+  const review=compare?data?.review:null,client=data?.client;
+  useEffect(()=>{
+    setSaved([]);setReady(false);setNoteError('');
+    if(!client||!review||!status?.contentVersionId||status.notes!=='ready')return;
+    const controller=new AbortController();
+    const version=status.contentVersionId;
+    pages<SavedNote>(client,versionPath(video,version)+'/notes',controller.signal,review.mapping.id).then(list=>{
+      if(controller.signal.aborted)return;
+      if(list.some(n=>n.contentVersionId!==version)||new Set(list.map(n=>n.id)).size!==list.length)throw Error('批注归属有变化，请刷新。');
+      setSaved(list.sort((a,b)=>seconds(a.capture.time)-seconds(b.capture.time)));setReady(true);
+    }).catch(e=>{if(!controller.signal.aborted)setNoteError(e.message);});
+    return ()=>controller.abort();
+  },[review,client,status?.contentVersionId,status?.notes,readKey]);
   const mark = () => {
     const p = positionRef.current, exact = compare && p.exact && p.frame !== null;
-    onMark({time: p.time, observedFrameIndex: exact ? p.frame : null, frameObservation: exact ? 'presented' : 'unknown',
+    onMark({snapshotId:review?.snapshot?.id??null,mappingId:review?.mapping.id??null,time: p.time, observedFrameIndex: exact ? p.frame : null, frameObservation: exact ? 'presented' : 'unknown',
       contentVersionId: compare ? status?.contentVersionId ?? null : null, timingRevision: exact ? status?.timingRevision ?? null : null,
       preparationOperationId: compare ? status?.preparationOperationId ?? null : null});
   };
@@ -223,7 +256,13 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const scrubValue = timeline ? Math.max(0, position.frame ?? frameAt(timeline, position.time)) : position.time;
   const pct = (seconds: number) => `${Math.max(0, Math.min(100, seconds / Math.max(end, 0.001) * 100))}%`;
   const promptIssue = data?.segmentationIssue ? ISSUE_TEXT[data.segmentationIssue] || `按镜范围核对不通过（${data.segmentationIssue}），下面是整份实际提交。` : '';
-  const shownNotes = (list: DeskShot[]) => uniqueNotes(list.map(s => s.notes));
+  const shownNotes = (list: DeskShot[]) => review ? saved.filter(n=>{
+    if(!review.snapshot||!segments.length)return true;
+    const r=n.currentResolution;
+    if(segment&&r.segmentIds?.length)return r.segmentIds.includes(segment.key);
+    if(!segment&&!list.length)return !r.segmentIds?.length&&!r.designShotIds.length;
+    return list.some(s=>r.designShotIds.includes(s.shotKey));
+  }).map(deskNote) : uniqueNotes(list.map(s => s.notes));
 
   const reopenButton = <button type="button" className="dd-reopen" onClick={() => reopen()}><RefreshCw size={14}/>重新打开对照</button>;
   const watchPanel = (reason: WatchReason | null, message: string) => <div className="dd-pending" role={reason === 'library-changed' || reason === 'session' ? 'alert' : 'status'}>
@@ -239,7 +278,7 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
   const notesBlock = (list: DeskShot[]) => <section className="dd-notes" aria-label="已有观察与判断">
     {data?.status.notes !== 'ready' ? <p className="dd-muted">已有观察与判断：服务端意见记录在下一批接入，现在读不到（不等于没有意见）。</p> : <>
       <button type="button" className="dd-notes-toggle" aria-expanded={notesOpen} onClick={() => setNotesOpen(open => !open)}>
-        <ChevronDown size={14} className={notesOpen ? undefined : 'dd-rotated'}/>已有观察与判断</button>
+        <ChevronDown size={14} className={notesOpen ? undefined : 'dd-rotated'}/>{review&&!segments.length?'全片观察与判断':'已有观察与判断'}</button>
       {notesOpen && (shownNotes(list).length ? <ul>{shownNotes(list).map(note => <li key={note.id} data-kind={note.kind}>
         <header><span className="dd-tag" data-tone={note.kind === 'cause' ? 'warn' : undefined}>{noteKind[note.kind]}</span><strong>{note.author}</strong>{note.authorKind === 'agent' && <span className="dd-tag">AI 执行者</span>}
           {(Number.isInteger(note.frame) || Number.isFinite(note.time)) && <button type="button" className="dd-note-at" onClick={() => { if (timeline && Number.isInteger(note.frame)) userSeekFrame(note.frame!); else if (Number.isFinite(note.time)) userSeekTime(note.time); }}>
@@ -253,10 +292,10 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
     <header className="dd-top">
       <button type="button" className="dd-back" onClick={close} autoFocus><ArrowLeft size={16}/>返回生成视频</button>
       <div className="dd-title"><small>分镜导演台</small><strong title={video.name}>{video.name}</strong></div>
-      <span className="dd-readonly" title="审片只读：不会修改正式分镜、提示词、采用关系或剪辑片段">只读审片</span>
+      <span className="dd-readonly" title="审片只读：不会修改正式分镜、提示词、采用关系或剪辑片段">{review?'原稿只读':'只读审片'}</span>
       {data?.source === 'fixture' && <span className="dd-tag" data-tone="warn" title="本机开关打开的合成数据，不是这条视频的真实留存">合成样例数据</span>}
       {data && data.source !== 'pending-backend' && !compare && <span className="dd-tag" data-tone="warn" title="还不能确认播放的画面就是当次内容版本">只看片 · 不是钉住的版本</span>}
-      {compare && data?.provenance && <span className="dd-provenance">当次资料核实：{data.provenance.verifiedBy}</span>}
+      {compare && data?.provenance && <span className="dd-provenance">资料记录人 · {data.provenance.verifiedBy}</span>}
     </header>
     <div className="dd-body">
       <section className="dd-left" aria-label="实片">
@@ -296,13 +335,14 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
         <div className="dd-marks-row">
           <button type="button" className="dd-mark" title="在当前位置打点（M），播放不停" onClick={mark}><Flag size={14}/>打点</button>
           {marks.current.length ? <ul className="dd-marks" aria-label="本次打点">
-            {marks.current.map(m => <li key={m.id}><button type="button" title={m.observedFrameIndex === null ? '按键时没有确认的实际帧，只记了时间' : '按键时实际呈现的帧'} onClick={() => { const f = timeline ? frameAt(timeline, m.time) : -1; if (timeline && f >= 0) userSeekFrame(f); else userSeekTime(m.time); }}>
+            {marks.current.map(m => <li key={m.id}><button type="button" title={m.observedFrameIndex === null ? '按键时没有确认的实际帧，只记了时间' : '按键时实际呈现的帧'} onClick={() => { if(review)setChosen(m.id); const f = timeline ? m.observedFrameIndex??frameAt(timeline, m.time) : -1; if (timeline && f >= 0) userSeekFrame(f); else userSeekTime(m.time); }}>
               <Flag size={12}/><span className="dd-timecode">{formatTime(m.time)}</span>{m.observedFrameIndex !== null && <span className="dd-frame">{formatFrame(m.observedFrameIndex)}</span>}<span className="dd-tag" data-tone="warn">{m.contentVersionId ? '未保存' : '未保存 · 待核'}</span></button></li>)}
           </ul> : <span className="dd-muted">按 M 在当前位置打点，播放不停。</span>}
           {!!marks.others.length && <button type="button" className="dd-link" aria-expanded={othersOpen} onClick={() => setOthersOpen(o => !o)}>待核的其他点 {marks.others.length} 条</button>}
-          <span className="dd-muted" role="note">{storageError ? `${storageError}。` : ''}打点只存在本机、未保存；关闭标签页会丢失未保存的点。</span>
+          <span className="dd-muted" role="note">{storageError ? `${storageError}。` : ''}{review?'点击时间补原话。未保存的点仅保留到关闭标签页。':'打点只存在本机、未保存；关闭标签页会丢失未保存的点。'}</span>
           {othersOpen && <ul className="dd-marks" aria-label="待核的其他点">{marks.others.map(m => <li key={m.id}><span className="dd-tag" data-tone="warn" title="换过片、旧版本或没核对过的点：不能自动归到现在这一版">
-            <span className="dd-timecode">{formatTime(m.time)}</span> · 修订 {m.sourceRevision}{m.contentVersionId ? ' · 另一版本' : ' · 未核对'}</span></li>)}</ul>}
+            <span className="dd-timecode">{formatTime(m.time)}</span> · 修订 {m.sourceRevision}{m.contentVersionId ? ' · 另一版本' : ' · 未核对'}</span>
+              {review&&!m.contentVersionId&&m.sourceRevision===status!.sourceRevision&&<button type="button" onClick={()=>userSeekTime(m.time)}>按时间查看</button>}</li>)}</ul>}
         </div>
       </section>
       <aside className="dd-right" aria-label="当前镜原文">
@@ -313,6 +353,15 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
           : status?.phase === 'checking' ? <div className="dd-pending" role="status"><AlertTriangle size={16}/><div><strong>正在核对</strong><p>正在核对这条视频的内容身份，核对完就显示当次原文（不用等帧表）。</p></div></div>
           : !compare ? <div className="dd-pending" role="status"><AlertTriangle size={16}/><div><strong>正在确认播放的就是这一版</strong><p>确认前不显示原文，也不做帧映射。</p></div></div>
           : <>
+            {review&&client&&<ReviewPanel key={status!.contentVersionId} data={data} video={video} frame={position.exact?position.frame:null} total={total} seek={userSeekFrame} jump={userSeekTime}
+              marks={marks.current} onSaved={onSaved} refresh={()=>{setLoopRange(null);setCutRunning(false);setChosen('');refreshVersion.current=status!.contentVersionId;reopen();}} chosen={chosen} setChosen={setChosen}
+              notes={saved} notesReady={notesReady} reloadNotes={()=>readAgain(k=>k+1)}/>}
+            {review&&noteError&&<p role="alert">{noteError} <button onClick={()=>readAgain(k=>k+1)}>重新读取批注</button></p>}
+            {review&&<details className="dd-shared"><summary>当次提交全文与机位图</summary>
+              <pre>{data.wholePrompt?.text??'缺实发原文'}</pre>
+              {review.snapshot?.wholeClipIntent&&<p>{review.snapshot.wholeClipIntent}</p>}
+              {data.shots.map(s=><Images key={s.shotKey} title={'镜 '+s.number+' 机位图'} items={s.cameraMaps}/>)}
+            </details>}
             {status!.notices.map(text => <p key={text} className="dd-pending dd-notice" role="status"><AlertTriangle size={15}/>{text}</p>)}
             {status!.snapshot === 'missing' ? null
               : resolution.state === 'ambiguous' ? <>
@@ -349,13 +398,14 @@ export function DirectorDesk({video, api, initial, marksFor, storageError, onMar
               </>}
             {data.sharedConstraints && <details className="dd-shared"><summary>全片共用约束 · {data.sharedConstraints.version}</summary><pre>{data.sharedConstraints.text}</pre></details>}
             <Images title="参考图 · 按当次顺序" items={data.references}/>
-            {notesBlock(resolution.state === 'ambiguous' ? candidates : shots)}
+            {(!review||notesReady)&&notesBlock(resolution.state === 'ambiguous' ? candidates : shots)}
           </>}
       </aside>
     </div>
-    <nav className="dd-strip" aria-label="镜条">
+    <nav ref={strip} className="dd-strip" aria-label="镜条">
       {segments.map((seg, i) => { const data0 = data!.segments[i]; const keys0 = data0.shotKeys.map(k => shotByKey.get(k)?.number || '?');
         return <button key={seg.key} type="button" className="dd-strip-card" aria-current={i === current ? 'true' : undefined} data-candidate={resolution.state === 'ambiguous' && resolution.indices.includes(i) || undefined} onClick={() => goSegment(i, false)}>
+          {review&&timeline&&seg.startFrame!==null&&<canvas aria-hidden="true" className="dd-thumb" width={208} height={116} data-shot={i}/>}
           <span className="dd-strip-no">{keys0.length ? `镜 ${keys0.join('+')}` : '额外'}</span><span className="dd-strip-label">{data0.label}</span>
           <span className="dd-timecode">{formatTime(seg.startTime)}</span>{seg.estimated && <span className="dd-tag" data-tone="warn">按计划估算</span>}</button>; })}
       {data && !segments.length && <p className="dd-muted">{data.source === 'pending-backend' ? '镜条：缺实片段落，后端接通后显示。' : !compare ? '镜条：确认播放的就是这一版、原文就位后显示。' : '这条视频还没有可用的计划时段。'}</p>}

@@ -187,7 +187,7 @@ export function snapshotView(snapshot, notes = []) {
 
 /** 段落：有映射用映射；第一批映射是空态，按快照里每镜的片内计划给估算段，没有计划的镜不进镜条（第 14 条）。 */
 export function segmentsFromSnapshot(snapshot, mapping) {
-  const title = ids => ids.map(id => snapshot.designShots.find(s => s.id === id)?.title).filter(Boolean).join(' + ') || '额外镜';
+  const title = ids => ids.map(id => snapshot.designShots.find(s => s.id === id)?.title).filter(Boolean).join(' + ') || (ids.length ? '未命名镜头' : '额外镜');
   if (mapping && Array.isArray(mapping.segments) && mapping.segments.length) return mapping.segments.map(seg => {
     const verified = seg.state === 'corrected' && !!seg.frameRange;
     const range = seg.range ? {startTime: seconds(seg.range.start), endTime: seconds(seg.range.endExclusive)} : null;
@@ -203,6 +203,8 @@ export function segmentsFromSnapshot(snapshot, mapping) {
 // ---------------------------------------------------------------- notices（第 7、15 条）
 
 const NOTICE_TEXT = {
+  REVIEW_MAPPING_SNAPSHOT_OUTDATED: '切点仍对应旧稿。新版已存入历史，请在校正切点中重新对应。',
+  REVIEW_MAPPING_TIMING_OUTDATED: '当前切点使用此前核准的帧表。',
   REVIEW_SNAPSHOT_MISSING: '这条视频还没有补录当次原文。',
   REVIEW_MAPPING_NOT_IMPLEMENTED: '实片切点校正在下一批接入，镜条按片内计划估算。',
   REVIEW_NOTES_NOT_IMPLEMENTED: '服务端意见记录在下一批接入，现在读不到（不等于没有意见）。',
@@ -399,6 +401,10 @@ export async function openWithTransport(transport, source, video, onData, signal
   // 意见“未接入”已由意见区显示，不再重复成一条提示。
   const notices = (Array.isArray(workspace.notices) ? workspace.notices : []).filter(code => code !== 'REVIEW_NOTES_NOT_IMPLEMENTED').map(noticeText);
   const notesState = workspace.notes?.state === 'ready' ? 'ready' : 'not_implemented';
+  if (source === 'api') {
+    if (workspace.contentVersion?.id !== versionId) return watchOnly('source-replaced', '工作区与播放版本不一致。');
+    emit({review:{snapshot, mapping:workspace.mapping}});
+  }
   if (snapshot) {
     const view = snapshotView(snapshot, notes);
     emit({...view, segments: segmentsFromSnapshot(snapshot, workspace.mapping)}, {phase: 'ready', snapshot: 'available', notes: notesState, notices});

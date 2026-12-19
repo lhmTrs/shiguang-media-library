@@ -4,6 +4,7 @@ export const STORE_KEY: string;
 export const STORE_LIMIT: number;
 export type MarkInput = {libraryId: string | null; projectId: string; sourceId: string; sourceRevision: number; time: number;
   observedFrameIndex: number | null; frameObservation: 'presented' | 'unknown'; contentVersionId: string | null; timingRevision: string | null;
+  snapshotId?:string|null;mappingId?:string|null;
   preparationOperationId: string | null; localHint: string};
 export function toMicroTime(value: number): Time | null;
 export function makeMark(input: MarkInput, meta: {id: string; now: number}): ReviewMark | null;

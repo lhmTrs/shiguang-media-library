@@ -86,6 +86,8 @@ export type DeskStatus = {
 };
 
 export type DeskData = {
+  client?: import('./reviewClient').ReviewClient;
+  review?: {snapshot:import('./contract').SnapshotDto|null;mapping:import('./contract').MappingDto};
   source: DeskSource;
   pendingReason?: string;
   status: DeskStatus;
@@ -150,5 +152,6 @@ export type ReviewMark = {
   localHint: string;
   author: {kind: 'user'};
   createdAt: number;
+  snapshotId?:string|null;mappingId?:string|null;
   saved: false;
 };

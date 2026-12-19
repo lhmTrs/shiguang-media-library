@@ -68,7 +68,7 @@ export type DesignShotDto = {
 };
 export type ByteRange = {startByte: number; endByte: number};
 export type SnapshotDto = {
-  id: string; schemaVersion: 1;
+  id: string; revision:number; schemaVersion: 1;
   recordMode: 'manual_backfill' | 'captured_at_submission';
   designShots: DesignShotDto[];
   storyboardDocument: TextBlock;
@@ -88,7 +88,7 @@ export type SegmentDto = {
   designShotIds: string[]; state: 'uncorrected' | 'estimated' | 'corrected';
   basis: 'clip_plan' | 'manual_observation'; note: string; author: Actor; createdAt: number;
 };
-export type MappingDto = {id: string | null; revision: number; snapshotId: string | null; timingRevision: string | null; segments: SegmentDto[]; shotCoverage: unknown[]};
+export type MappingDto = {id: string | null; revision: number; snapshotId: string | null; timingRevision: string | null; segments: SegmentDto[]; shotCoverage: {status:string;designShotId:string}[]};
 
 export type NoteDto = {
   id: string; clientNoteId: string; kind: 'marker' | 'observation' | 'judgment'; text: string;

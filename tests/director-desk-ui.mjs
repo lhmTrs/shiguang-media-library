@@ -43,7 +43,16 @@ async function filler(name, color) {
 
 const socket = net.createServer(); await new Promise(r => socket.listen(0, '127.0.0.1', r)); const port = socket.address().port; await new Promise(r => socket.close(r)); const origin = 'http://127.0.0.1:' + port;
 let logs = '', browser, page, cookie, token, passed = false; const checks = [], errors = [], evidence = [];
-const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal_item'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', SHIGUANG_AUDIO_ANALYSIS: '0', MEDIA_DISABLE_DESKTOP_NATIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+// DD_REAL=1 exercises the built application with a brand new temporary SQLite catalog.
+const real=process.env.DD_REAL==='1';
+assert.notEqual(port,4317);
+if(real){
+  const {Library}=await import('../server/library.mjs');
+  const {ensureReviewSchema}=await import('../server/director-review/schema.mjs');
+  const lib=await new Library(path.join(temp,'data'),{directoryClassification:true}).init();
+  try{ensureReviewSchema(lib.db);}finally{lib.db.close();}
+}
+const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, HOME:temp,USERPROFILE:temp,LOCALAPPDATA:path.join(temp,'local'),MEDIA_CODEX_AUTOCONNECT:'0',MEDIA_UPDREAM_QUEUE_DIR:path.join(temp,'no-queue'),SHIGUANG_CLOUD_RELEASE_CONFIG:path.join(temp,'no-config'), PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal_item'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', SHIGUANG_AUDIO_ANALYSIS: '0', MEDIA_DISABLE_DESKTOP_NATIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 child.stdout.on('data', b => logs += b); child.stderr.on('data', b => logs += b); const exited = new Promise(r => child.once('exit', r));
 async function api(p, body, method) {
   const binary = Buffer.isBuffer(body);
@@ -111,13 +120,17 @@ try {
 
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 760 } });
-  await context.addInitScript(() => { localStorage.setItem('shiguang.refreshSeconds', '0'); if (!sessionStorage.getItem('dd-flag-set')) { localStorage.setItem('shiguang.directorDesk.fixture', 'preview'); sessionStorage.setItem('dd-flag-set', '1'); } });
+  if(!real)await context.addInitScript(() => { localStorage.setItem('shiguang.refreshSeconds', '0'); if (!sessionStorage.getItem('dd-flag-set')) { localStorage.setItem('shiguang.directorDesk.fixture', 'preview'); sessionStorage.setItem('dd-flag-set', '1'); } });
   await context.addInitScript(pageTools);
   page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
   await page.goto(origin + '/#/project-videos'); await expect(work()).toBeVisible(); await selectProjectInBar(page, projectId);
   await work().getByRole('button', { name: '第一场', exact: true }).click();
   await work().getByRole('searchbox', { name: '搜索视频' }).fill('导演台');
   await expect(card('导演台样片_恒定24')).toHaveCount(1);
+  if(real){
+    const {integrated}=await import('./helpers/director-review-integration.mjs');
+    await integrated({page,desk,card,preview,seekFrame,check,shots});
+  }else{
   await card('导演台样片_恒定24').scrollIntoViewIfNeeded();
   const scrollBefore = await library().evaluate(el => { if (el.scrollTop === 0 && el.scrollHeight > el.clientHeight) el.scrollTop = Math.min(24, el.scrollHeight - el.clientHeight); return el.scrollTop; });
 
@@ -542,15 +555,17 @@ try {
     await expect(desk()).toBeVisible();
     await expect(desk().getByTestId('dd-precision')).toHaveText('仅时间／帧未核准');
     await expect(frameLabel()).toHaveCount(0);
-    await expect(desk().getByText('当次原文还没有来源')).toBeVisible();
+    await expect(desk()).toContainText('审片存储暂不可用或未就绪');
     await expect(desk().getByText('合成样例数据')).toHaveCount(0);
     if (shots) await page.screenshot({ path: path.join(shots, '8-forest-导演台-后端未接通.png') });
   });
 
+  }
   assert.deepEqual(errors, []);
   passed = true;
 } finally {
   if (evidence.length) { console.log('\n证据：'); for (const line of evidence) console.log(' - ' + line); }
+  if(!passed&&page)console.log('DESK',await desk().innerText({timeout:1000}).catch(()=>''),errors);
   if (!passed) { console.log('SERVER LOG TAIL:\n' + logs.slice(-3000)); if (page && shots) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {}); }
   await browser?.close();
   child.kill('SIGTERM'); await exited;

@@ -73,6 +73,8 @@ import {protectManagedRoots} from './file-intake/root-policy.mjs';
 import {IntakeNative} from './file-intake/native.mjs';
 import {fileIntakeRouter} from './file-intake/router.mjs';
 import {createStoryboardVideo} from "./storyboard-video/index.mjs";
+import { DirectorReview } from "./director-review/store.mjs";
+import { directorReviewRouter } from "./director-review/router.mjs";
 import { createStoryboardModule } from "./storyboard/router.mjs";
 import { PromptTemplates } from "./prompt-templates/store.mjs";
 import { ProjectAssets } from "./project-assets/store.mjs";
@@ -396,6 +398,7 @@ const ordinaryJson = express.json({ limit: "256kb" });
 app.use((req, res, next) => {
   const pathname = req.url.split("?")[0];
   if(pathname==='/api/project-scripts'||pathname.startsWith('/api/project-scripts/'))return next();
+  if(pathname==='/api/director-review'||pathname.startsWith('/api/director-review/'))return next();
   if(pathname==='/api/project-videos'||pathname.startsWith('/api/project-videos/')||pathname==='/api/concierge'||pathname.startsWith('/api/concierge/'))return next();
   if (pathname.startsWith("/api/cloud-management/audio-maintenance/")) res.setHeader("Cache-Control", "no-store");
   return pathname === "/api/project-assets" || pathname.startsWith("/api/project-assets/") || pathname === "/api/prompt-codex" || pathname.startsWith("/api/prompt-codex/") || pathname === "/api/prompt-templates" || pathname.startsWith("/api/prompt-templates/") || pathname === "/api/storyboard" || pathname.startsWith("/api/storyboard/") || pathname === TASK_ENTRY_BASE || pathname.startsWith(TASK_ENTRY_BASE + "/") || pathname.startsWith("/api/cloud-management/audio-maintenance/") ? next() : ordinaryJson(req, res, next);
@@ -556,6 +559,9 @@ const updreamProgress = new UpdreamProgress({dataDir,queueDir:process.env.MEDIA_
 });
 app.use('/api/updream-progress',updreamProgressRouter(updreamProgress,{withActivity:fn=>uploadHost.track(fn)}));
 app.use('/api/file-intake',fileIntakeRouter(fileIntake,intakeNative,{sendMedia,withActivity:fn=>uploadHost.track(fn)}));
+const directorReviewActivity=fn=>uploadHost.track(fn);
+const directorReview=new DirectorReview(projectVideos,{libraryId:()=>mysqlStorage.sourceId,activity:directorReviewActivity});
+app.use("/api/director-review",directorReviewRouter(directorReview,{sendMedia,activity:directorReviewActivity}));
 app.use("/api/project-videos",projectVideoRouter(projectVideos,{sendMedia,rememberTarget:target=>intakePreferences.remember([target]),withActivity:fn=>uploadHost.track(fn)}));
 app.use("/api/project-music",projectMusicRouter(projectMusic,{sendMedia,withActivity:fn=>uploadHost.track(fn),folders:projectMusicFolders}));
 app.use('/api/notices',noticesRouter(notices,{withActivity:fn=>uploadHost.track(fn)}));

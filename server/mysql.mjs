@@ -1,3 +1,4 @@
+import { REVIEW_TABLES, reviewColumnType } from './director-review/schema.mjs';
 import {V2_TABLES,v2ColumnType,v2Constraints} from './storyboard-video-v2/schema.mjs';
 import {HISTORY_TABLES,historyColumnType,historyConstraints} from './storyboard/history-schema.mjs';
 import { ATTRIBUTE_TABLES, attributeColumnType } from './project-attributes/schema.mjs';
@@ -99,6 +100,7 @@ export function mysqlColumnType(table, col) {
   if(Object.hasOwn(NOTICE_TABLES,table))return noticeColumnType(table,col);
   if(Object.hasOwn(V2_TABLES,table))return v2ColumnType(table,col);
   if(Object.hasOwn(VIDEO_TABLES,table))return videoColumnType(table,col);
+  if(REVIEW_TABLES.includes(table))return reviewColumnType(col.name);
   if(Object.hasOwn(SCRIPT_TABLES,table))return scriptColumnType(table,col);
   if (Object.hasOwn(ATTRIBUTE_TABLES, table)) return attributeColumnType(table, col);
   if(Object.hasOwn(GENERATION_TABLES,table))return generationColumnType(table,col);
@@ -328,7 +330,7 @@ export class MysqlStorage {
       for(const table of Object.keys(PROMPT_TABLES))if(this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table))tables.push(table);
       for(const table of Object.keys(V2_TABLES))if(this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table))tables.push(table);
       for(const table of Object.keys(VIDEO_TABLES))if(this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table))tables.push(table);
-      for(const table of Object.keys(SCRIPT_TABLES))if(this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table))tables.push(table);
+      for(const table of [...Object.keys(SCRIPT_TABLES),...REVIEW_TABLES])if(this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table))tables.push(table);
       for (const table of Object.keys(ATTRIBUTE_TABLES)) {
         if (this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) tables.push(table);
       }

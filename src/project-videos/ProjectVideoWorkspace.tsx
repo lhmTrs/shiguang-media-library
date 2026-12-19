@@ -560,7 +560,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   // ---- 分镜导演台：同窗口全屏层，叠在列表上面，列表、文件夹、筛选、选中和滚动都不卸载 ----
   // 进入时先停掉普通预览再打开导演台，返回时先关导演台再接回预览：任何时刻只有一个播放器出声。
   // 地址栏带视频 ID 和当前帧（帧未核准时带时间），刷新、后退、前进都回到同一位置。
-  const deskApi = useMemo(() => createDirectorDeskApi(), []);
+  const deskApi = useMemo(() => createDirectorDeskApi(request), [request]);
   const reviewMarks = useReviewMarks();
   /** 本地点的位置：库、项目、源；内容版本只有导演台确认播放的就是这一版时才给（勘误第 17 条）。 */
   const markPlace = (video: ProjectVideo, contentVersionId: string | null) => ({libraryId: libraryId.current ?? null, projectId, sourceId: video.id,
@@ -1107,9 +1107,9 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         : expandedVideo.status === 'unchecked' ? undefined
         : expandedVideo.status === 'unsupported' || !expandedVideo.supported ? '浏览器不支持此视频格式，请返回详情核对格式信息。'
         : expandedVideo.status !== 'available' ? '原视频当前不可用，请返回详情核对。' : undefined,
-    }} onClose={() => { setExpandedId(''); setPreviewStart(null); }} repairLabel="返回详情重新定位" onRepair={() => { requestAnimationFrame(() => relinkButton.current?.focus()); }}/>} 
+    }} onClose={() => { setExpandedId(''); setPreviewStart(null); }} repairLabel="返回详情重新定位" onRepair={() => { requestAnimationFrame(() => relinkButton.current?.focus()); }}/>}
     {desk && active && <DirectorDesk key={desk.video.id} video={{...desk.video, name: desk.video.name || desk.video.fileName}} api={deskApi} initial={desk.initial}
-      marksFor={contentVersionId => reviewMarks.view(markPlace(desk.video, contentVersionId))} storageError={reviewMarks.storageError}
+      onSaved={reviewMarks.removeSaved} marksFor={contentVersionId => reviewMarks.view(markPlace(desk.video, contentVersionId))} storageError={reviewMarks.storageError}
       onMark={evidence => reviewMarks.addMark({...markPlace(desk.video, evidence.contentVersionId), ...evidence})}
       onPosition={deskMoved} onClose={leaveDesk}/>}
     {bindingVideo && <ShotBindingDialog key={bindingVideo.id} video={bindingVideo} projectId={projectId} projects={projects} api={bindingApi} onSaved={() => void refresh(bindingVideo.id)} onClose={() => setBindingVideoId('')}/>}

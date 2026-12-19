@@ -295,7 +295,7 @@ async function readLibraryIdentity(){return(await establishLocalSession(true)).i
 async function api<T = unknown>(url: string, body?: unknown, method?: string, options?: { signal?: AbortSignal }): Promise<T> {
   const verb = (method || (body ? 'POST' : 'GET')).toUpperCase();
   if (url === '/session' && verb === 'GET') return await establishLocalSession() as T;
-  const projectRequest = /^\/(?:projects|project-series|project-scripts)(?:[/?]|$)/.test(url);
+  const projectRequest = /^\/(?:projects|project-series|project-scripts|director-review)(?:[/?]|$)/.test(url);
   if (projectRequest && libraryIdentityChanged) throw libraryIdentityError();
   const expectedInstance = (await establishLocalSession()).instanceId;
   const assertCurrent = async () => {

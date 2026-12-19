@@ -23,6 +23,7 @@ export function makeMark(input, {id, now}) {
     observedFrameIndex: presented ? input.observedFrameIndex : null, frameObservation: presented ? 'presented' : 'unknown',
     contentVersionId: confirmed ? input.contentVersionId : null, timingRevision: presented ? input.timingRevision || null : null,
     preparationOperationId: confirmed ? input.preparationOperationId || null : null,
+    ...(confirmed&&input.snapshotId!==undefined?{snapshotId:input.snapshotId,mappingId:input.mappingId??null}:{}),
     localHint: String(input.localHint || ''), author: {kind: 'user'}, createdAt: now, saved: false,
   };
 }

@@ -1,3 +1,4 @@
+import {reviewBackup,restoreReviewRows,validateReviewBackup} from '../director-review/backup.mjs';
 import {withSegments, validateSegmentSave, segmentSummary, reconcileSegmentCuts} from './shared/segments.mjs';
 import {StoryboardHistory,changeAuthor} from './history.mjs';
 import {tablePresent} from './history-schema.mjs';
@@ -314,9 +315,9 @@ export class StoryboardDatabase {
   }
   backup() { return this.tx(()=>this.backupInTransaction()); }
   // Shares its caller's transaction, including the creative/script/video snapshots.
-  backupInTransaction() {const tables=Object.fromEntries(Object.keys(STORYBOARD_TABLES).map(t=>[t,this.db.prepare(`SELECT * FROM ${t} ORDER BY id`).all()])), creative=this.assets.backupInTransaction(), data={tables,creative,...(this.history.ready()?{change_history:this.history.snapshot()}:{}),...(this.videos?{video_preview:this.videos.snapshot()}:{})}; return {format:'shiguang-storyboard-backup',schema_version:1,...data,checksum:digest(data)};}
+  backupInTransaction() {const tables=Object.fromEntries(Object.keys(STORYBOARD_TABLES).map(t=>[t,this.db.prepare(`SELECT * FROM ${t} ORDER BY id`).all()])), creative=this.assets.backupInTransaction(), director=reviewBackup(this.db), data={tables,creative,...(director===undefined?{}:{director_review:director}),...(this.history.ready()?{change_history:this.history.snapshot()}:{}),...(this.videos?{video_preview:this.videos.snapshot()}:{})}; return {format:'shiguang-storyboard-backup',schema_version:1,...data,checksum:digest(data)};}
   validateBackup(input) {
-    if(!input || input.format!=='shiguang-storyboard-backup' || input.schema_version!==1 || digest({tables:input.tables,creative:input.creative,...(Object.hasOwn(input,'change_history')?{change_history:input.change_history}:{}),...(Object.hasOwn(input,'video_preview')?{video_preview:input.video_preview}:{})})!==input.checksum || canonical(Object.keys(input.tables??{}).sort())!==canonical(Object.keys(STORYBOARD_TABLES).sort())) throw fault('分镜备份格式或摘要无效');
+    if(!input || input.format!=='shiguang-storyboard-backup' || input.schema_version!==1 || digest({tables:input.tables,creative:input.creative,...(Object.hasOwn(input,'director_review')?{director_review:input.director_review}:{}),...(Object.hasOwn(input,'change_history')?{change_history:input.change_history}:{}),...(Object.hasOwn(input,'video_preview')?{video_preview:input.video_preview}:{})})!==input.checksum || canonical(Object.keys(input.tables??{}).sort())!==canonical(Object.keys(STORYBOARD_TABLES).sort())) throw fault('分镜备份格式或摘要无效');
     const creative = this.assets.validateBackup(input.creative), projects = byId(creative.projects);
     const creativeTables = creative.tables;
     const referenceRows = {
@@ -360,6 +361,7 @@ export class StoryboardDatabase {
     for(const [id,ids] of manifests) for(const asset of ids) if(!pairs.has(id+'/'+asset))throw fault('备份缺少清单保护关系');
     for(const r of tables.storyboard_import_requests){const d=docs.get(r.document_id);let result;try{result=JSON.parse(r.result_json);}catch{throw fault('备份回执无效');}if(!d||d.project_id!==r.project_id||!(/^[a-f0-9]{64}$/).test(r.request_hash)||!(/^[a-f0-9]{64}$/).test(r.source_hash)||result.request_id!==r.id||result.revision>d.revision)throw fault('备份初始化回执关联无效');}
     if(Object.hasOwn(input,'video_preview')){if(!this.videos)throw fault('预览模块尚未就绪，未恢复备份');input.video_preview=this.videos.validateBackup(input.video_preview,input.tables.storyboard_documents,creative.projects);if(input.video_preview.video_binding_v2)this.videoBindingV2.validateSnapshot(input.video_preview.video_binding_v2,{documents:input.tables.storyboard_documents,projects:creative.projects,sources:input.video_preview.storyboard_video_sources,history:input.change_history});}
+    if(Object.hasOwn(input,'director_review'))validateReviewBackup(input.director_review,creative.projects);
     if(Object.hasOwn(input,'change_history'))this.history.validateSnapshot(input.change_history,input.tables.storyboard_documents);
     return {...input,creative};
   }
@@ -382,6 +384,7 @@ export class StoryboardDatabase {
       if(Object.hasOwn(input,'change_history'))this.history.restoreRows(input.change_history);
       else for(const d of input.tables.storyboard_documents)if(!this.history.row(d.id,d.revision))this.history.add(null,d,changeAuthor(null,'restore','旧备份恢复（原作者未知）'));
       if(Object.hasOwn(input,'video_preview'))this.videos.restoreRows(input.video_preview);
+      if(Object.hasOwn(input,'director_review'))restoreReviewRows(this.db,input.director_review);
       for(const d of input.tables.storyboard_documents)this.readInTransaction(d.project_id);
       return {restored:true,documents:input.tables.storyboard_documents.length};
     });

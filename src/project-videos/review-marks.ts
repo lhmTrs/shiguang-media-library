@@ -20,6 +20,12 @@ export function useReviewMarks() {
     });
     return mark;
   }, []);
-  return {view, addMark, storageError: state.error};
+  const removeSaved = useCallback((id:string) => setState(old=>{
+    const next=old.marks.filter(m=>m.id!==id), store=storage();
+    if(!store) return {...old,marks:next};
+    const saved=saveMarks(store,next);
+    return {marks:next,error:saved.error?'原话已保存，本机暂存清理失败':null};
+  }),[]);
+  return {view,addMark,removeSaved,storageError:state.error};
 }
 export type {MarkInput};
