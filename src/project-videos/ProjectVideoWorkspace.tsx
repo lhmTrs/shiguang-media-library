@@ -1,7 +1,7 @@
 import {notifyFeedback, useFeedbackToast} from '../global-feedback';
 import { shortVideoName } from './display-name.mjs';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, Archive, Check, ChevronDown, ChevronRight, Copy, CornerDownRight, Ellipsis, Film, Folder as FolderIcon, History, FolderInput, FolderOpen, FolderPlus, Layers, Play, RefreshCw, Search, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Archive, Check, ChevronDown, ChevronRight, Clapperboard, Copy, CornerDownRight, Ellipsis, Film, Folder as FolderIcon, History, FolderInput, FolderOpen, FolderPlus, Layers, Play, RefreshCw, Search, Upload, X } from 'lucide-react';
 import type {
   AdoptedShot, Folder, ImportRequest, ProjectVideo, ProjectVideoCollection, ProjectVideoWorkspaceProps,
   PromptInput, Receipt, ReferencePrompt, UpdateVideoRequest, UpgradePreview,
@@ -24,6 +24,11 @@ import {ContentChangeBanner, ContentChangeDialog, useContentChange} from './Cont
 import {MAX_REJECT, RejectBanner, RejectDialog, rejectNeedsCheck, rejectSubtree, useRejectTask} from './RejectArea';
 import type {FolderView} from './types';
 import {hasPastedPath, pastedPath, serverIsMac, shortcut, usePlatformWords} from '../platform-words';
+import {DirectorDesk, type DeskExit} from '../director-desk/DirectorDesk';
+import {createDirectorDeskApi} from '../director-desk/directorDeskApi';
+import {deskSearch, formatTime, readDeskSearch} from '../director-desk/frame-model.mjs';
+import type {PlayerPosition} from '../director-desk/FramePlayer';
+import {useReviewMarks} from './review-marks';
 
 type MenuName = 'more' | 'dir' | 'detail' | 'ctx';
 type FolderCardContext = {id: string; trigger: HTMLButtonElement};
@@ -132,6 +137,13 @@ export function ProjectVideoWorkspace(props: ProjectVideoWorkspaceProps) {
   useEffect(() => {
     if (props.active && props.projectId) setSessions(old => old.includes(props.projectId) ? old : [...old, props.projectId]);
   }, [props.active, props.projectId]);
+  // 地址栏带着导演台位置（刷新、后退）而当前项目不是那条视频的项目时，先切到那个项目，由它的会话打开导演台。
+  const [addressTick, setAddressTick] = useState(0);
+  useEffect(() => { const changed = () => setAddressTick(t => t + 1); window.addEventListener('popstate', changed); return () => window.removeEventListener('popstate', changed); }, []);
+  useEffect(() => {
+    const desk = readDeskSearch(location.search);
+    if (props.active && desk && desk.projectId !== props.projectId && props.projects.some(p => p.id === desk.projectId)) props.onProject(desk.projectId);
+  }, [props.active, props.projectId, props.projects, addressTick]);
   return <section className="pv-workspace" hidden={!props.active} aria-label="项目生成视频">
     <header className="pv-header">
       <div className="pv-title"><Film size={20}/><h1>生成视频</h1><span>项目视频库</span></div>
@@ -545,6 +557,83 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   const expandedVideo = active && !modalOpen ? videos.find(video => video.id === expandedId) : undefined;
   useEffect(() => setExpandedId(''), [active, projectId, modalOpen]);
   useEffect(() => { if (expandedId && !videos.some(video => video.id === expandedId)) setExpandedId(''); }, [collection, expandedId]);
+  // ---- 分镜导演台：同窗口全屏层，叠在列表上面，列表、文件夹、筛选、选中和滚动都不卸载 ----
+  // 进入时先停掉普通预览再打开导演台，返回时先关导演台再接回预览：任何时刻只有一个播放器出声。
+  // 地址栏带视频 ID 和当前帧（帧未核准时带时间），刷新、后退、前进都回到同一位置。
+  const deskApi = useMemo(() => createDirectorDeskApi(request), [request]);
+  const reviewMarks = useReviewMarks();
+  /** 本地点的位置：库、项目、源；内容版本只有导演台确认播放的就是这一版时才给（勘误第 17 条）。 */
+  const markPlace = (video: ProjectVideo, contentVersionId: string | null) => ({libraryId: libraryId.current ?? null, projectId, sourceId: video.id,
+    contentVersionId, sourceRevision: video.revision, localHint: contentKey(video)});
+  const [desk, setDesk] = useState<{video: ProjectVideo; initial: {frame: number | null; time: number | null; playing: boolean}} | null>(null);
+  const deskRef = useRef(desk); deskRef.current = desk;
+  const deskLive = useRef<PlayerPosition | null>(null), deskUrlAt = useRef(0), deskLookup = useRef('');
+  const previewVideo = useRef<HTMLVideoElement | null>(null);
+  const [previewStart, setPreviewStart] = useState<{videoId: string; time: number; playing: boolean} | null>(null);
+  const [addressTick, setAddressTick] = useState(0);
+  const deskUrl = (value: Parameters<typeof deskSearch>[1]) => location.pathname + deskSearch(location.search, value) + location.hash;
+  const deskReady = (video: ProjectVideo) => video.status === 'available' || video.status === 'unchecked';
+  function enterDesk(video: ProjectVideo) {
+    const element = expandedId === video.id ? previewVideo.current : null;
+    const time = element && Number.isFinite(element.currentTime) ? element.currentTime : initialPosition(video);
+    const playing = !!element && !element.paused && !element.ended;
+    element?.pause();
+    rememberPosition(video, time);
+    deskLive.current = null; setOpenMenu(''); setExpandedId(''); setPreviewStart(null);
+    setDesk({video, initial: {frame: null, time, playing}});
+    const state = history.state && typeof history.state === 'object' ? history.state : {};
+    history.pushState({...state, shiguangDesk: true}, '', deskUrl({projectId, videoId: video.id, time}));
+  }
+  function finishDesk(exit: DeskExit | PlayerPosition | null) {
+    const current = deskRef.current; if (!current) return;
+    const time = exit?.time ?? current.initial.time ?? 0;
+    setDesk(null); rememberPosition(current.video, time);
+    setPreviewStart({videoId: current.video.id, time, playing: !!exit?.playing});
+    setExpandedId(current.video.id);
+  }
+  function leaveDesk(exit: DeskExit) {
+    deskLive.current = {...exit, exact: exit.frame !== null};
+    if (history.state?.shiguangDesk) history.back(); // 地址退回列表，由下面的对齐逻辑关闭导演台
+    else { history.replaceState(history.state, '', deskUrl(null)); finishDesk(exit); }
+  }
+  function deskMoved(position: PlayerPosition) {
+    deskLive.current = position;
+    const current = deskRef.current, now = Date.now(); if (!current || position.playing && now - deskUrlAt.current < 1000) return;
+    deskUrlAt.current = now;
+    const next = deskUrl({projectId, videoId: current.video.id, frame: position.exact ? position.frame : null, time: position.time});
+    if (next !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', next);
+  }
+  useEffect(() => { const changed = () => setAddressTick(t => t + 1); window.addEventListener('popstate', changed); return () => window.removeEventListener('popstate', changed); }, []);
+  // 让导演台跟地址栏一致：后退离开、前进回来、刷新后重开都走这里。
+  useEffect(() => {
+    const target = readDeskSearch(location.search), open = deskRef.current;
+    if (!active) {
+      if (open) setDesk(null);
+      if (target?.projectId === projectId) history.replaceState(history.state, '', deskUrl(null));
+      return;
+    }
+    if (!target || target.projectId !== projectId) { if (open) finishDesk(deskLive.current); return; }
+    if (open && open.video.id === target.videoId) return;
+    const show = (video: ProjectVideo) => { setExpandedId(''); setPreviewStart(null); deskLive.current = null; setDesk({video, initial: {frame: target.frame, time: target.time, playing: false}}); };
+    const found = videos.find(v => v.id === target.videoId);
+    if (found) { show(found); return; }
+    if (!collection || deskLookup.current === target.videoId) return;
+    deskLookup.current = target.videoId;
+    void api<ProjectVideoCollection>('?folderId=all').then(all => {
+      deskLookup.current = '';
+      if (!activeRef.current || readDeskSearch(location.search)?.videoId !== target.videoId) return;
+      const video = all.videos.find(v => v.id === target.videoId && v.projectId === projectId);
+      if (video) show(video);
+      else { history.replaceState(history.state, '', deskUrl(null)); setNotice('地址里的视频不在这个项目里，已回到视频列表。'); }
+    }).catch(e => { deskLookup.current = ''; setError(message(e)); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, addressTick, collection]);
+  const previewMark = (e: React.KeyboardEvent<HTMLDialogElement>, video: ProjectVideo) => {
+    if (e.key.toLowerCase() !== 'm' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as Element).closest('input, textarea, select')) return;
+    const element = previewVideo.current; if (!element) return;
+    // 普通预览用原生播放器，读不到核准的实际帧：帧证据一律 null + unknown。
+    e.preventDefault(); reviewMarks.addMark({...markPlace(video, null), time: element.currentTime, observedFrameIndex: null, frameObservation: 'unknown', timingRevision: null, preparationOperationId: null});
+  };
   const importFrozen = !!taskRef.current || !!sending;
   const editChanged = !!selected && !!draft && JSON.stringify(draft) !== JSON.stringify(editFor(selected));
   const childFolderCount = folders.filter(f => f.parentId === (folderId === 'all' ? 'root' : folderId)).length;
@@ -960,7 +1049,8 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
           </header>
           <div className="pv-detail-meta"><span className={`pv-pill${selected.adoptedShots?.length ? ' is-adopted' : ''}`}>{adoptionBadge(selected.adoptedShots)}</span><span className="pv-pill" data-status={selected.status}>{selected.verification?.metadataChanged && selected.status === 'available' ? '仅元数据变化，内容一致' : statusLabel[selected.status]}</span>{!selected.managed && <span className="pv-pill" data-tone="warn">旧视频 · 待升级</span>}
             <span className="pv-meta-actions"><button type="button" className="pv-view-button" disabled={locked} title={`在${fm}中定位这个文件，可直接拖进剪辑软件`} onClick={() => revealSelection([selected.id])}><FolderOpen size={13}/>{words.reveal}</button>
-            <button type="button" className="pv-view-button" title="也可以双击卡片或按 Enter" onClick={() => setExpandedId(selected.id)}><Play size={13}/>查看原视频</button></span></div>
+            <button type="button" className="pv-view-button" title="也可以双击卡片或按 Enter" onClick={() => setExpandedId(selected.id)}><Play size={13}/>查看原视频</button>
+            <button type="button" className="pv-view-button" disabled={!deskReady(selected)} title="进入分镜导演台，对读这一镜当时的分镜和实发提示词" onClick={() => enterDesk(selected)}><Clapperboard size={13}/>分镜对照</button></span></div>
           <div className="pv-detail-scroll">
             {draft.expectedRevision !== selected.revision && <div className="pv-callout" data-tone="bad" role="alert"><strong>资料已被其他操作更新，草稿仍保留。</strong><span>请核对最新资料后重新编辑保存；当前草稿不能直接覆盖。</span><button type="button" onClick={() => discardDraft(selected.id)}>放弃草稿，使用当前资料</button></div>}
             {['missing', 'changed', 'untrusted'].includes(selected.status) && <div className="pv-callout" data-tone={selected.status === 'missing' ? 'bad' : 'warn'}><strong>{selected.status === 'missing' ? '原视频文件缺失' : selected.verification?.state === 'content_changed' ? '视频内容已发生变化' : '文件状态待核验'}</strong><span>{selected.status === 'missing' ? '指定同一内容文件的新位置，后台核验一致后复制回项目托管位置；原采用关系保持。' : selected.verification?.state === 'content_changed' ? '位置和名称没变，但画面或声音与登记时不同。可以预览当前内容，再决定继续使用还是不再使用；在你决定前，原采用关系保持。' : '文件状态与登记时不一致，需要核验后预览。这不一定代表内容改变，原采用关系保持。可以先核对并预览当前内容。'}</span>
@@ -993,6 +1083,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         {actionTargets.length === 1 && <>
           <hr/>
           {menuItem('查看原视频', () => setExpandedId(actionTargets[0]))}
+          {(() => { const v = videos.find(x => x.id === actionTargets[0]); return v && menuItem('分镜对照', () => enterDesk(v), {disabled: !deskReady(v), hint: deskReady(v) ? '对读当时的分镜和提示词' : '文件需先核对'}); })()}
           {menuItem('对应到分镜镜头…', () => setBindingVideoId(actionTargets[0]), {disabled: locked || protectionBlocked, hint: protectionHint})}
           {menuItem('移动到…', () => { const v = videos.find(x => x.id === actionTargets[0]); if (v) setFolderAction({kind: 'move-video', sourceId: v.id, label: v.name}); }, {disabled: locked || operationPending || protectionBlocked || !videos.find(x => x.id === actionTargets[0])?.managed, hint: operationPending ? '上一笔完成后可用' : undefined})}
           {videos.find(x => x.id === actionTargets[0])?.inRejectArea && menuItem('移回…', () => { const v = videos.find(x => x.id === actionTargets[0]); if (v) setFolderAction({kind: 'move-video', sourceId: v.id, destinationFolderId: 'root', label: v.name}); }, {disabled: rejectBlocked, hint: '不会自动恢复采用'})}
@@ -1003,7 +1094,11 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         </>}
       </div>
     </div>}
-    {expandedVideo && <MediaViewer label="项目原视频预览" initialTime={initialPosition(expandedVideo)} onPosition={seconds => rememberPosition(expandedVideo, seconds)} target={{
+    {expandedVideo && !desk && <MediaViewer label="项目原视频预览" initialTime={previewStart?.videoId === expandedVideo.id ? previewStart.time : initialPosition(expandedVideo)} onPosition={seconds => rememberPosition(expandedVideo, seconds)}
+      autoPlay={previewStart?.videoId === expandedVideo.id ? previewStart.playing : true} videoRef={previewVideo} onKey={e => previewMark(e, expandedVideo)}
+      headerActions={<button type="button" className="pv-desk-entry" disabled={!deskReady(expandedVideo)} title="进入分镜导演台：沿用当前画面、播放状态和打点" onClick={() => enterDesk(expandedVideo)}><Clapperboard size={16}/>分镜对照</button>}
+      footerExtra={(() => { const list = reviewMarks.view(markPlace(expandedVideo, null)).current; return <span className="pv-review-marks" role="status" aria-live="polite">按 M 打点，播放不停{list.length ? <>；已打 <strong>{list.length}</strong> 处，最近 {formatTime(list[list.length - 1].time)}（只存本机、未保存，关闭标签页会丢失）</> : null}</span>; })()}
+      target={{
       key: [projectId, expandedVideo.id, expandedVideo.revision, expandedVideo.status, expandedVideo.supported].join(':'),
       name: expandedVideo.name || expandedVideo.fileName, kind: 'video', src: expandedVideo.mediaUrl, poster: expandedVideo.thumbnailUrl,
       reason: expandedVideo.status === 'changed' ? '视频内容或文件属性与登记时不同，需核验后预览；原采用关系保持。'
@@ -1012,7 +1107,11 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
         : expandedVideo.status === 'unchecked' ? undefined
         : expandedVideo.status === 'unsupported' || !expandedVideo.supported ? '浏览器不支持此视频格式，请返回详情核对格式信息。'
         : expandedVideo.status !== 'available' ? '原视频当前不可用，请返回详情核对。' : undefined,
-    }} onClose={() => setExpandedId('')} repairLabel="返回详情重新定位" onRepair={() => { requestAnimationFrame(() => relinkButton.current?.focus()); }}/>} 
+    }} onClose={() => { setExpandedId(''); setPreviewStart(null); }} repairLabel="返回详情重新定位" onRepair={() => { requestAnimationFrame(() => relinkButton.current?.focus()); }}/>}
+    {desk && active && <DirectorDesk key={desk.video.id} video={{...desk.video, name: desk.video.name || desk.video.fileName}} api={deskApi} initial={desk.initial}
+      onSaved={reviewMarks.removeSaved} marksFor={contentVersionId => reviewMarks.view(markPlace(desk.video, contentVersionId))} storageError={reviewMarks.storageError}
+      onMark={evidence => reviewMarks.addMark({...markPlace(desk.video, evidence.contentVersionId), ...evidence})}
+      onPosition={deskMoved} onClose={leaveDesk}/>}
     {bindingVideo && <ShotBindingDialog key={bindingVideo.id} video={bindingVideo} projectId={projectId} projects={projects} api={bindingApi} onSaved={() => void refresh(bindingVideo.id)} onClose={() => setBindingVideoId('')}/>}
     <input className="pv-sr-only" ref={fileInput} type="file" tabIndex={-1} accept="video/*,.mkv,.m2ts,.mts" onChange={e => { if (e.target.files?.length) acceptFiles(e.target.files); e.target.value = ''; }}/>
     {active && importOpen && <Modal title={duplicate ? '目标文件夹有同名视频' : importConfirm ? '确认导入视频' : '导入视频'} locked={false} onClose={() => { setImportOpen(false); setImportConfirm(false); }}>

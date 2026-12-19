@@ -1,3 +1,5 @@
+import {REVIEW_TABLES} from '../director-review/schema.mjs';
+import {reviewTableExists} from '../director-review/store.mjs';
 import {tablePresent} from '../storyboard/history-schema.mjs';
 import {validateFolderData} from '../project-videos/folders.mjs';
 import {validateProjectVideoData} from '../project-videos/store.mjs';
@@ -93,5 +95,5 @@ export class StoryboardVideo{
   return {...input,...(v2?{video_binding_v2:v2}:{})};
  }
  restoreRows(input){for(const table of VIDEO_BACKUP_TABLES)for(const row of input[table]){const old=this.db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(row.id);if(old){if(canonical(old)!==canonical(row))fail('VIDEO_RESTORE_CONFLICT','已有不同预览元数据，未覆盖',409);}else{const keys=Object.keys(VIDEO_TABLES[table]);this.db.prepare(`INSERT INTO ${table}(${keys.join(',')}) VALUES(${keys.map(()=>'?')})`).run(...keys.map(k=>row[k]));}}if(this.bindingV2){if(input.video_binding_v2)this.bindingV2.restoreRows(input.video_binding_v2);else this.bindingV2.markLegacyRestored();}}
- removeProject(id){this.bindingV2?.assertProjectRemovable(id);for(const table of Object.keys(VIDEO_TABLES))this.db.prepare(`DELETE FROM ${table} WHERE ${table==='storyboard_video_plans'?'id':'project_id'}=?`).run(id);}
+ removeProject(id){this.bindingV2?.assertProjectRemovable(id);for(const table of REVIEW_TABLES)if(reviewTableExists(this.db,table))this.db.prepare(`DELETE FROM ${table} WHERE project_id=?`).run(id);for(const table of Object.keys(VIDEO_TABLES))this.db.prepare(`DELETE FROM ${table} WHERE ${table==='storyboard_video_plans'?'id':'project_id'}=?`).run(id);}
 }

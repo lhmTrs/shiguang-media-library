@@ -1,0 +1,14 @@
+import type {Time} from '../director-desk/contract';
+import type {ReviewMark} from '../director-desk/types';
+export const STORE_KEY: string;
+export const STORE_LIMIT: number;
+export type MarkInput = {libraryId: string | null; projectId: string; sourceId: string; sourceRevision: number; time: number;
+  observedFrameIndex: number | null; frameObservation: 'presented' | 'unknown'; contentVersionId: string | null; timingRevision: string | null;
+  snapshotId?:string|null;mappingId?:string|null;
+  preparationOperationId: string | null; localHint: string};
+export function toMicroTime(value: number): Time | null;
+export function makeMark(input: MarkInput, meta: {id: string; now: number}): ReviewMark | null;
+export function bucketKey(mark: Pick<ReviewMark, 'libraryId' | 'projectId' | 'sourceId' | 'contentVersionId' | 'sourceRevision' | 'localHint'>): string;
+export function marksView(all: ReviewMark[], where: {libraryId: string | null; projectId: string; sourceId: string; contentVersionId: string | null; sourceRevision: number; localHint: string}): {current: ReviewMark[]; others: ReviewMark[]};
+export function loadMarks(storage: Pick<Storage, 'getItem'> | null | undefined): {marks: ReviewMark[]; error: string | null};
+export function saveMarks(storage: Pick<Storage, 'setItem'>, marks: ReviewMark[]): {marks: ReviewMark[]; error: string | null};
