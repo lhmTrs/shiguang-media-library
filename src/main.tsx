@@ -266,7 +266,7 @@ type Modal =
   | "zoom"
   | null;
 let token = "";
-type LocalSession = { token: string; app: string; instanceId: string; trashAvailable: boolean; folderPickerAvailable?: boolean };
+type LocalSession = { token: string; app: string; instanceId: string; trashAvailable: boolean; folderPickerAvailable?: boolean; probeTool?: { ok: boolean; message?: string } };
 let localSession: LocalSession | null = null;
 let sessionEstablishing: Promise<LocalSession> | null = null;
 let libraryIdentityChanged = false;
@@ -602,6 +602,7 @@ function App() {
   }, []);
   const [ready,setReady]=useState(false),[sessionError,setSessionError]=useState(''),[sessionRetry,retrySession]=useState(0);
   useFeedbackToast(sessionError, {source: '素材管理'});
+  const [probeWarning, setProbeWarning] = useState('');
   // 「素材目录管理」专用的全量列表（含已注销）；侧栏导航与筛选仍用 roots（只在管的）
   const [allRoots, setAllRoots] = useState<Root[]>([]);
   const [rootEdit, setRootEdit] = useState<{ id: string; name: string; kind: string; path: string } | null>(null);
@@ -1410,6 +1411,8 @@ function App() {
         if (!current || libraryIdentityChanged) return;
         token = s.token;
         setTrashAvailable(s.trashAvailable);
+        if (s.probeTool?.ok === false) setProbeWarning(s.probeTool.message || '请检查 ffprobe 配置并重启素材库');
+        else setProbeWarning('');
         setFolderPickerAvailable(s.folderPickerAvailable !== false);
         if (projectLibrary.current !== s.instanceId) {
           const location = readMemory().location ? readProjectLocation(s.instanceId) : emptyProjectLocation;
@@ -2140,6 +2143,7 @@ function App() {
           <AccountEntry auth={cloudAuth} onLogin={openLogin} onWorkspace={openWorkspace} onNotice={setNotice} />
           </div>
         </header>
+        {probeWarning && <div className="banner error" role="alert"><span>视频探测自检失败。{probeWarning}</span></div>}
         {projectsError && ["projectUsage", "storyboard", "promptTemplates"].includes(view) && <div className="banner error" role="alert"><span>{projectsError}，项目列表未能更新，已有项目保留。</span><button onClick={refreshProjects}>重试项目列表</button></div>}
         <ProjectAssetWorkspace onOpenScript={() => { setScriptFocus(n => n + 1); navigate("projectScripts"); }} focusProject={projectAssetFocus} openSeasonSettings={seasonSettingsFocus?.projectId === activeProject ? seasonSettingsFocus : undefined} active={view === "projectAssets"} registerProjectSwitchGuard={registerProjectSwitchGuard} request={api} activeProject={activeProject} selectProject={selectKnownProject} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} onOpenShot={target=>{if(!selectKnownProject(target.projectId))return;setStoryboardShotFocus(previous=>({...target,request:(previous?.request??0)+1}));navigate("storyboard");}}/>
         <PromptTemplateWorkspace ref={promptWorkspace} active={!specialPage&&view === "promptTemplates"} request={api} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} projects={projects} activeProject={activeProject} onTaskViewing={codexTasks.viewed}/>
