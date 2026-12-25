@@ -91,6 +91,28 @@ try {
     await expect(viewer).toBeVisible();
     await page.reload();
     await expect(viewer).toBeVisible();
+    // Hold one real request, then refresh again before the first load can restore its UI.
+    for (const pattern of ['**/api/session', /\/api\/(assets|asset-series)\?/]) {
+      const before = await scroll();
+      assert.ok(before > 0);
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const held = page.waitForRequest(pattern, {timeout: 8000});
+      await page.route(pattern, async route => {
+        await gate;
+        await route.continue().catch(() => {}); // first navigation was cancelled
+      }, {times: 1});
+      try {
+        await page.reload({waitUntil:'domcontentloaded'});
+        await held;
+        await expect(rows).toHaveCount(0);
+        await page.reload({waitUntil:'domcontentloaded'});
+      } finally { release(); }
+      await expect(two).toHaveAttribute('aria-current','page');
+      await expect(page.locator('.results .selected[data-asset-id]')).toHaveAttribute('data-asset-id',id);
+      await expect(viewer).toBeVisible();
+      await expect.poll(scroll).toBeCloseTo(before,0);
+    }
     await page.keyboard.press('Escape');
     await page.reload();
     await expect(two).toHaveAttribute('aria-current','page');

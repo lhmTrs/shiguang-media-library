@@ -763,13 +763,14 @@ function App() {
   const [projectLocation, setProjectLocation] = useState(emptyProjectLocation);
   const pendingProjectVisit = useRef("");
   useTabReload(projectLibraryId,view,activeProject,memory.location,projectsKnown);
-  const pendingBrowse = useRef<ReturnType<typeof recovered> | null>(null);
+  const pendingBrowse = useRef<{ key?: string; position: ReturnType<typeof recovered> } | null>(null);
   const [projectMembers, setProjectMembers] = useState<{ asset_id: string; status: string }[]>([]);
   const [projectUsageCounts,setProjectUsageCounts] = useState<Record<string,number>>({});
   useEffect(()=>{let live=true;if(ready)void api<{asset_id:string;n:number}[]>("/projects/usage-counts").then(rows=>{if(live)setProjectUsageCounts(Object.fromEntries(rows.map(row=>[row.asset_id,Number(row.n)])));}).catch(()=>{});return()=>{live=false;};},[ready,projectRevision]);
   useEffect(() => {
     const changed = () => {
       forgetReload();
+      pendingBrowse.current = null;
       projectReadVersion.current++;
       cancelCodexNavigation();
       pendingProjectVisit.current = "";
@@ -1261,6 +1262,18 @@ function App() {
   useFeedbackToast(auxiliaryError, {source: '素材管理'});
   const browseKey = useRef("");
   browseKey.current = assetParams().toString();
+  // Bind restoration to the first committed query after session hydration.
+  // A different filter, page, or library invalidates it even before the list arrives.
+  const restoreKey = JSON.stringify([projectLibraryId, browseKey.current, q]);
+  React.useLayoutEffect(() => {
+    const pending = pendingBrowse.current;
+    if (!ready || !pending) return;
+    if (!memory.location || (pending.key !== undefined && pending.key !== restoreKey)) {
+      pendingBrowse.current = null;
+    } else {
+      pending.key = restoreKey;
+    }
+  }, [ready, memory.location, restoreKey]);
   const previewContext = view + ':' + activeProject + ':' + browseKey.current;
   const mediaVideo = useRef<HTMLVideoElement>(null);
   const previewAsset = mediaPreview?.scope === previewContext ? mediaPreview.asset : null;
@@ -1389,7 +1402,7 @@ function App() {
     setTotal(data.total);
     setPages(data.pages);
     setPage(data.page);
-    const position=pendingBrowse.current;
+    const position=pendingBrowse.current?.position;
     if(position){
       pendingBrowse.current=null;
       if(position.page===data.page){
@@ -1450,7 +1463,7 @@ function App() {
           setActiveProject(tabProject || location.projectId);
           const list=takePosition('list');
           if (list.page) {
-            pendingBrowse.current=list;
+            pendingBrowse.current={position:list};
             setRootFilter(stringIds(list.roots)); setCategory(textId(list.category));
             setExt(textId(list.ext)); setDuration(textId(list.duration));
             setCreatedFrom(textId(list.from)); setCreatedTo(textId(list.to));
@@ -1726,6 +1739,9 @@ function App() {
   const libraryView = !["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "promptTemplates", "categoryManagement", "tagManagement", "duplicates", "missing"].includes(view);
   // Search text stays ephemeral. Avoid restoring its page into unrelated results.
   useCapture('list',(libraryView || view==='missing') && ready && !q && !search,()=>{
+    // A second reload before the list response must keep the original selection and preview.
+    const pending = pendingBrowse.current;
+    if (pending?.key === restoreKey) return pending.position;
     const results=document.querySelector('.results'), body=resultsBodyRef.current;
     return {page,roots:rootFilter,category,ext,duration,from:createdFrom,to:createdTo,dateField,
       favorites:onlyFavorites,unknown:captureUnknown,all:tagRules.all,any:tagRules.any,none:tagRules.none,
