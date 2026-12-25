@@ -788,7 +788,9 @@ function App() {
     window.addEventListener("shiguang-library-identity-changed", changed);
     return () => window.removeEventListener("shiguang-library-identity-changed", changed);
   }, [cancelCodexNavigation]);
-  useEffect(() => {
+  // Commit a confirmed selection before paint. An immediate reload must also leave
+  // the most recent project available to a newly opened tab.
+  React.useLayoutEffect(() => {
     if (!projectsKnown) return;
     const byId = new Map(projects.map(project => [project.id, project]));
     const visited = pendingProjectVisit.current === activeProject ? byId.get(activeProject) : undefined;
@@ -812,7 +814,7 @@ function App() {
       };
     });
   }, [activeProject, projects, projectsKnown]);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!memory.location) clearProjectLocations();
     else if (projectLibraryId && projectsKnown) saveProjectLocation(projectLibraryId, projectLocation);
   }, [memory.location, projectLibraryId, projectLocation, projectsKnown]);

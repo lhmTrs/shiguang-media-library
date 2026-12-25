@@ -45,6 +45,10 @@ try {
     await choose(41);
     await page.reload();
     await expect(seg('第41集')).toBeVisible();
+    const currentId=await bar().getAttribute('data-project');
+    const recent=await page.evaluate(instanceId =>
+      JSON.parse(localStorage.getItem('shiguang.projectLocation.v1:'+instanceId)||'{}').projectId,session.instanceId);
+    assert.equal(recent,currentId,'立即刷新后新标签页也应能读取上次主动切换的集数');
     const second = page = await context.newPage();
     await page.goto(origin+'/#/project-usage');
     await expect(seg('第41集')).toBeVisible();
