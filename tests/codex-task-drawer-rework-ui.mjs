@@ -29,7 +29,10 @@ async function check(name,fn){await fn();checks.push(name);console.log('PASS '+n
 const calls=async method=>(await fs.readFile(trace,'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse).filter(c=>c.method===method).length;
 const taskButton=()=>page.locator('.codex-tasks-entry:visible').first();
 const drawer=()=>page.getByRole('complementary',{name:'Codex 全局任务'});
-async function showDrawer(tab){if(!await drawer().isVisible())await taskButton().click();if(tab)await drawer().getByRole('button',{name:tab,exact:true}).click();}
+async function showDrawer(tab){if(!await drawer().isVisible()){/* 预期中的失败提示会叠在顶栏右上角、盖住 Codex 按钮：先逐条关掉 */await dismissNotices();await taskButton().click();/* 任务列表现在在「自由管家」面板的「任务」栏目里 */const tasks=page.getByRole('tablist',{name:'自由管家栏目'}).getByRole('tab',{name:/^任务/});if(await tasks.count())await tasks.click();await expect(drawer()).toBeVisible();}if(tab)await drawer().getByRole('button',{name:tab,exact:true}).click();}
+// Codex 任务结束提示现在走右上角「全局操作提示」
+const taskNotices=()=>page.getByRole('region',{name:'全局操作提示'}).getByText(/^Codex：/);
+async function dismissNotices(){const close=page.getByRole('region',{name:'全局操作提示'}).getByRole('button',{name:'关闭此提示'});for(let i=0;i<10&&await close.count();i++){/* 提示可能正在自动消失 */await close.first().dispatchEvent('click',undefined,{timeout:1000}).catch(()=>{});await page.waitForTimeout(150);}}
 const card=id=>drawer().locator('[data-task-id="'+id+'"]');
 const chat=()=>page.getByRole('region',{name:'Codex 图文对话'});
 async function jump(id,tab){await showDrawer(tab);await card(id).locator('.codex-task-main').click();await expect(page.locator('[data-turn-id="'+id+'"]')).toBeVisible();await expect(drawer()).toBeHidden();}
@@ -68,15 +71,20 @@ try{
  page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/#/projects');
 
  await check('Fast terminal between reads notifies once; old initial/paged records and repeated reads stay silent',async()=>{
-  await expect(taskButton()).toContainText('生成中 3');await expect(page.locator('.toast').filter({hasText:'Codex：'})).toHaveCount(0);
+  await expect(taskButton()).toContainText('生成中 3');await expect(taskNotices()).toHaveCount(0);
   const count=await calls('turn/start');
   function addTerminal(title,createdAt){const db=new Database(path.join(temp,'data/library.sqlite'));try{const conversationId=randomUUID(),taskId=randomUUID();const put=(table,row)=>{const keys=Object.keys(row);db.prepare('INSERT INTO '+table+'('+keys.join(',')+') VALUES('+keys.map(()=>'?').join(',')+')').run(...keys.map(k=>row[k]));};put('codex_conversations',{...headSeed,id:conversationId,title,created_at:createdAt,updated_at:createdAt});put('codex_turns',{...turnSeed,id:taskId,conversation_id:conversationId,sequence_no:1,status:'failed',error_code:'INDEPENDENT_FAST_FAILURE',created_at:createdAt,updated_at:createdAt});return taskId;}finally{db.close();}}
-  const fast=addTerminal('返工快速失败任务',Date.now());await showDrawer('待处理');await drawer().getByRole('button',{name:'重新读取',exact:true}).click();await expect(card(fast)).toContainText('生成失败');await expect(page.locator('.toast').filter({hasText:'Codex：返工快速失败任务'})).toHaveCount(1);
-  await page.waitForTimeout(4200);await drawer().getByRole('button',{name:'重新读取',exact:true}).click();await expect(page.locator('.toast').filter({hasText:'Codex：'})).toHaveCount(0);await page.keyboard.press('Escape');await showDrawer('待处理');await expect(page.locator('.toast').filter({hasText:'Codex：'})).toHaveCount(0);
-  const old=addTerminal('返工旧历史不提醒',Date.now()-5000000);await drawer().getByRole('button',{name:'读取更早的任务'}).click();await drawer().getByRole('button',{name:'重新读取',exact:true}).click();await expect(card(old)).toContainText('生成失败');await expect(page.locator('.toast').filter({hasText:'Codex：'})).toHaveCount(0);assert.equal(await calls('turn/start'),count);
+  const fast=addTerminal('返工快速失败任务',Date.now());await showDrawer('待处理');await drawer().getByRole('button',{name:'重新读取',exact:true}).click();await expect(card(fast)).toContainText('生成失败');await expect(taskNotices().filter({hasText:'返工快速失败任务'})).toHaveCount(1);
+  await page.waitForTimeout(4200);await drawer().getByRole('button',{name:'重新读取',exact:true}).click();await expect(taskNotices()).toHaveCount(0);await page.keyboard.press('Escape');await showDrawer('待处理');await expect(taskNotices()).toHaveCount(0);
+  const old=addTerminal('返工旧历史不提醒',Date.now()-5000000);await drawer().getByRole('button',{name:'读取更早的任务'}).click();await drawer().getByRole('button',{name:'重新读取',exact:true}).click();await expect(card(old)).toContainText('生成失败');await expect(taskNotices()).toHaveCount(0);assert.equal(await calls('turn/start'),count);
  });
  async function pendingThen(action,expectedHash,{startHash='#/projects',prepare=null,visible=null}={}){
-  await page.goto(origin+'/'+startHash);await page.reload();await expect(taskButton()).toContainText('生成中 3');if(prepare)await prepare();
+  await page.goto(origin+'/'+startHash);await page.reload();await expect(taskButton()).toContainText('生成中 3');
+  if(expectedHash==='#/projects'){
+    await expect(page.locator('.ppb')).toHaveAttribute('data-project',/./);
+    expectedHash='#/p/'+encodeURIComponent(await page.locator('.ppb').getAttribute('data-project'))+'/projects';
+  }
+  if(prepare)await prepare();
   const slow=origin+'/api/prompt-codex/conversations/'+cc.id;await page.route(slow,async route=>{await new Promise(r=>setTimeout(r,1100));return route.continue();});await showDrawer('进行中');const reading=page.waitForRequest(r=>r.url()===slow);await card(c.id).locator('.codex-task-main').click();await reading;await action();if(expectedHash)await expect.poll(()=>new URL(page.url()).hash).toBe(expectedHash);await page.waitForTimeout(1500);if(expectedHash)assert.equal(new URL(page.url()).hash,expectedHash);if(visible)await expect(visible()).toBeVisible();await page.unroute(slow);
  }
  await check('Actual topbar login click cancels older task navigation',async()=>{

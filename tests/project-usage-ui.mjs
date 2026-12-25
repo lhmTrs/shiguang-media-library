@@ -23,7 +23,7 @@ const folders = () => page.locator('.pf');
 const openProject = async name => {
   await page.goto(origin + '/#/projects'); await expect(folders()).toBeVisible();
   await folders().getByRole('button', { name: new RegExp('^' + name) }).first().dblclick();
-  await expect(page).toHaveURL(/#\/project-usage/); await expect(ledger().getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/p\/[^/]+\/project-usage$/); await expect(ledger().getByRole('heading', { name, exact: true })).toBeVisible();
 };
 
 try {

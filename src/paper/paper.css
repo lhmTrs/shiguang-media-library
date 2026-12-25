@@ -75,8 +75,8 @@ html[data-sg-paper="on"] .library-workspace .library-topbar {
   min-height: 60px; padding: 12px 20px 10px 10px; gap: 12px;
   background: var(--sgp-bg); border-bottom: 0; backdrop-filter: none; font-size: 14px;
 }
-html[data-sg-paper="on"] .sgp-path { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font-family: var(--sgp-sans); font-size: 16px; line-height: 1.5; }
-html[data-sg-paper="on"] .library-topbar .sgp-path .topbar-project-slot { flex: 0 1 auto; width: auto; min-width: 0; max-width: 60%; }
+html[data-sg-paper="on"] .sgp-path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font-family: var(--sgp-sans); font-size: 16px; line-height: 1.5; }
+html[data-sg-paper="on"] .library-topbar .sgp-path .topbar-project-slot { flex: 0 1 auto; width: auto; min-width: min(340px, 100%); max-width: 100%; }
 @media (max-width: 1100px) {
   html[data-sg-paper="on"] .library-topbar .sgp-path { flex: 1 1 100%; }
 }

@@ -123,7 +123,8 @@ import type {CodexTask} from './codex-task-types';
 import { ProjectAssetWorkspace, type SeasonSettingsFocus } from "./ProjectAssetWorkspace";
 import { readStoryboardAppearance, storyboardAppearanceKey } from "./storyboard/preferences";
 import type {ShotFocus} from "./storyboard/shot-navigation";
-import { initialView, viewFromHash, viewHash, viewPaths, readMemory, memoryKey, readGroups, groupDefaults, navigationGroupsKey, readLayouts, defaultLayout, readSearchPreferences, readVolume, saveStored, removeStored } from "./browser-preferences";
+import { deskSearch, readDeskSearch } from "./director-desk/frame-model.mjs";
+import { initialView, libraryRoute, viewHash, viewPaths, readMemory, memoryKey, readGroups, groupDefaults, navigationGroupsKey, readLayouts, defaultLayout, readSearchPreferences, readVolume, saveStored, removeStored } from "./browser-preferences";
 import { clearProjectLocations, emptyProjectLocation, readProjectLocation, recentProjectLimit, saveProjectLocation } from "./browser-preferences";
 import { usePaperTrial } from "./paper/trial";
 import { BackgroundTasks, type TaskSummary } from "./paper/BackgroundTasks";
@@ -534,6 +535,20 @@ function UploadTaskEntry({ onClose }: { onClose: () => void }) {
   </main>;
 }
 
+// A new link owns the project. Only legacy video links get it from the desk.
+function addressProject() {
+  const route = libraryRoute(location.hash);
+  return route?.project ?? (route?.view === "projectVideos" ? readDeskSearch(location.search)?.projectId : null) ?? null;
+}
+function libraryAddress(view: string, id: string) {
+  const desk = readDeskSearch(location.search);
+  const hash = viewHash(view, id);
+  if (desk && (view !== "projectVideos" || desk.projectId !== id)) {
+    return location.pathname + deskSearch(location.search, null) + hash;
+  }
+  return hash;
+}
+
 function App() {
   const words = usePlatformWords();
   const codexNavigation=useRef(0);
@@ -566,7 +581,7 @@ function App() {
     if (history.state?.shiguangLogin) {
       history.back();
     } else if (location.hash === "#/login") {
-      history.replaceState({ shiguangView: viewRef.current }, "", viewHash(viewRef.current));
+      history.replaceState({ shiguangView: viewRef.current }, "", libraryAddress(viewRef.current, routeProject.current));
     }
     setLoginOpen(false);
   }, []);
@@ -590,7 +605,7 @@ function App() {
     if (history.state?.shiguangWorkspace) {
       history.back();
     } else if (location.hash === "#/account") {
-      history.replaceState({ shiguangView: viewRef.current }, "", viewHash(viewRef.current));
+      history.replaceState({ shiguangView: viewRef.current }, "", libraryAddress(viewRef.current, routeProject.current));
     }
     setWorkspaceOpen(false);
   }, []);
@@ -638,7 +653,7 @@ function App() {
     [page, setPage] = useState(1),
     [layout, setLayout] = useState<"list" | "grid">(() => readLayouts()[initialView()] || defaultLayout(initialView()));
   const viewRef = useRef(view);
-  const navigateRef = useRef<(value: string, fromHistory?: boolean) => void>(() => {});
+  const syncAddress = useRef<(initial?: boolean, leaveChecked?: boolean) => void>(() => {});
   const [fileTaskVideoFocus,setFileTaskVideoFocus] = useState<{projectId:string;videoId:string;request:number}>();
   const [selected, setSelected] = useState<Asset | null>(null),
     [checked, setChecked] = useState<Set<string>>(new Set()),
@@ -762,6 +777,20 @@ function App() {
   const projectLibrary = useRef("");
   const [projectLocation, setProjectLocation] = useState(emptyProjectLocation);
   const pendingProjectVisit = useRef("");
+  const routeProject = useRef("");
+  const invalidProject = "链接中的项目或剧集不在当前素材库，请在顶栏重新选择。";
+  React.useLayoutEffect(() => {
+    routeProject.current = activeProject;
+    if (!projectsKnown || !activeProject || libraryRoute(location.hash)?.view !== view) return;
+    const address = libraryAddress(view, activeProject);
+    if (address === location.hash) return;
+    // A user episode change is a history step. Hydration of an old link is not.
+    if (pendingProjectVisit.current === activeProject) {
+      history.pushState({ shiguangView: view }, "", address);
+    } else {
+      history.replaceState(history.state, "", address);
+    }
+  }, [activeProject, projectsKnown, view]);
   useTabReload(projectLibraryId,view,activeProject,memory.location,projectsKnown);
   const pendingBrowse = useRef<{ key?: string; rows?: Asset[]; position: ReturnType<typeof recovered> } | null>(null);
   const [projectMembers, setProjectMembers] = useState<{ asset_id: string; status: string }[]>([]);
@@ -832,7 +861,16 @@ function App() {
       if (!live()) return;
       setProjects(rows);
       setProjectsKnown(true);
-      setActiveProject(id => rows.some(p => p.id === id) ? id : rows[0]?.id || "");
+      // Resolve a deep link only at startup. A background list update must
+      // never perform a pending browser navigation before the draft guards.
+      const requested = addressProject();
+      const linked = rows.find(p => p.id === requested);
+      if (requested !== null && !linked) setNotice(invalidProject);
+      setActiveProject(id => {
+        if (!projectsKnown && requested !== null) return linked?.id ?? "";
+        if (rows.some(p => p.id === id)) return id;
+        return requested === null ? rows[0]?.id || "" : "";
+      });
     }).catch(error => { if (live()) setProjectsError(error.message || "项目列表读取失败"); });
     void Promise.all([projectRead, directoryRead]).then(([projects, series]) => {
       if (live()) setProjectDirectory({ projects, series });
@@ -1288,7 +1326,10 @@ function App() {
     document.querySelector('.results')?.scrollTo(offset(position.x),offset(position.y));
     resultsBodyRef.current?.scrollTo(offset(position.left),offset(position.top));
   }, [assets, restoreKey]);
-  const previewContext = view + ':' + activeProject + ':' + browseKey.current;
+  // Assets can arrive before the projects list. Keep the restoration scope
+  // stable while the URL identity is being validated. This never issues a request.
+  const previewProject = projectsKnown ? activeProject : addressProject() ?? activeProject;
+  const previewContext = view + ':' + previewProject + ':' + browseKey.current;
   const mediaVideo = useRef<HTMLVideoElement>(null);
   const previewAsset = mediaPreview?.scope === previewContext ? mediaPreview.asset : null;
   useEffect(() => setMediaPreview(null), [previewContext]);
@@ -1468,7 +1509,7 @@ function App() {
           projectLibrary.current = s.instanceId;
           setProjectLocation(location);
           const tabProject=loadReload(s.instanceId,viewRef.current);
-          setActiveProject(tabProject || location.projectId);
+          setActiveProject(addressProject() === null ? tabProject || location.projectId : "");
           const list=takePosition('list');
           if (list.page) {
             pendingBrowse.current={position:list};
@@ -1619,11 +1660,15 @@ function App() {
     if (!Object.hasOwn(viewPaths, v)) return;
     // 分镜页有未保存修改时，先问「保存 / 放弃 / 留着」（STORYBOARD-CHANGE-LOG v1）；选留着就不切换，浏览器后退也退回分镜页。
     if (!leaveChecked && view === "storyboard" && v !== view) {
-      void confirmStoryboardLeave().then(ok => { if (ok) navigate(v, fromHistory, fromCodexTask, true); else if (fromHistory) history.pushState({ shiguangView: view }, "", viewHash(view)); });
+      void confirmStoryboardLeave().then(ok => { if (ok) navigate(v, fromHistory, fromCodexTask, true); else if (fromHistory) history.pushState({ shiguangView: view }, "", libraryAddress(view, activeProject)); });
       return;
     }
     if(!fromCodexTask)cancelCodexNavigation();
-    if (!fromHistory && location.hash !== viewHash(v)) history.pushState({ shiguangView: v }, "", viewHash(v));
+    if (!fromHistory) {
+      const target = pendingProjectVisit.current || activeProject || addressProject() || "";
+      const address = libraryAddress(v, target);
+      if (location.hash !== address) history.pushState({ shiguangView: v }, "", address);
+    }
     if (v !== view) {
       forgetReload();
       pendingBrowse.current=null;
@@ -1655,18 +1700,44 @@ function App() {
     setMobileNav(false);
     setLayout(layoutPreferences[v] || defaultLayout(v));
   }
-  navigateRef.current = navigate;
+  syncAddress.current = (initial = false, leaveChecked = false) => {
+    if (["#/login", "#/account"].includes(location.hash)) return;
+    const route = libraryRoute(location.hash);
+    const next = route?.view ?? (initial && !location.hash ? viewRef.current : "all");
+    const requested = addressProject();
+    const target = projectsKnown && requested !== null
+      ? projects.find(project => project.id === requested)?.id ?? "" : activeProject;
+    if (projectsKnown && requested !== null && !target) setNotice(invalidProject);
+    if (target !== activeProject) {
+      const previous = libraryAddress(view, activeProject);
+      const destination = location.href;
+      const state = history.state;
+      // A browser back/forward operation must respect the same draft and busy
+      // guards as the project picker, including asynchronous confirmations.
+      const resume = () => {
+        if (location.hash !== viewHash(view, activeProject)) return;
+        history.replaceState(state, "", destination);
+        syncAddress.current(false, true);
+      };
+      if (!projectChangeAllowed(target, resume, leaveChecked)) {
+        history.replaceState(history.state, "", previous);
+        return;
+      }
+      activateProject(target);
+      navigate(next, true, false, true);
+    } else if (next !== viewRef.current) {
+      navigate(next, true);
+    }
+    if (requested === null || (projectsKnown && target && target === activeProject)) {
+      const canonical = libraryAddress(next, activeProject);
+      if (location.hash !== canonical) history.replaceState(history.state, "", canonical);
+    }
+  };
   useEffect(() => {
-    const sync = (initial = false) => {
-      if (['#/login', '#/account'].includes(location.hash)) return;
-      const next = viewFromHash(location.hash) || (initial && !location.hash ? viewRef.current : 'all');
-      if (next !== viewRef.current) navigateRef.current(next, true);
-      if (location.hash !== viewHash(next)) history.replaceState(history.state, '', viewHash(next));
-    };
-    const changed = () => sync();
+    const changed = () => syncAddress.current();
     window.addEventListener('hashchange', changed); window.addEventListener('popstate', changed);
     // Reconcile the current address in case it changed between render and effect setup.
-    sync(true);
+    syncAddress.current(true);
     return () => { window.removeEventListener('hashchange', changed); window.removeEventListener('popstate', changed); };
   }, []);
   function resetBrowserPreferences() {
@@ -2184,10 +2255,8 @@ function App() {
             {title}
           </div>}
           <BackgroundReadStatus/>
+          {!paperTrial && <div className="topbar-project-slot">{projectPathBar}</div>}
           <div className="topbar-actions">
-          {!paperTrial && <div className="topbar-project-slot">
-            {projectPathBar}
-          </div>}
           <NoticesEntry request={api} onOpenLink={link=>{
             // 有没保存的改动时，切项目要先确认；确认后再切到对应页面。
             if(link.projectId&&!selectKnownProject(link.projectId,false,()=>navigate(link.view)))return false;

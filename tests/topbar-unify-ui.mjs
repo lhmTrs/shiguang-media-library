@@ -10,11 +10,15 @@ import { spawn } from 'node:child_process';
 import { chromium, expect } from '@playwright/test';
 import { showPublicAssets, projectInBar } from './helpers/path-bar.mjs';
 
+import {progressFixture} from './helpers/updream-progress-fixture.mjs';
+
+const queue = await progressFixture();
+for(let i=1;i<=10;i++) await queue.put('entry-'+i,i===1?{stage:'needs_user'}:{stage:'done'});
 const root = path.resolve(import.meta.dirname, '..');
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-topbar-unify-'));
 const socket = net.createServer(); await new Promise(r => socket.listen(0, '127.0.0.1', r)); const port = socket.address().port; await new Promise(r => socket.close(r)); const origin = 'http://127.0.0.1:' + port;
 let logs = '', browser, page, cookie, token, passed = false; const checks = [], errors = [];
-const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal'), CODEX_HOME: path.join(temp, 'no-codex'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', MEDIA_CODEX_AUTOCONNECT: '0', SHIGUANG_AUDIO_ANALYSIS: '0', MEDIA_DISABLE_DESKTOP_NATIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, MEDIA_UPDREAM_QUEUE_DIR:queue.queue, PORT: String(port), NODE_ENV: 'production', MEDIA_DATA_DIR: path.join(temp, 'data'), MEDIA_PERSONAL_ITEM_DIR: path.join(temp, 'personal'), CODEX_HOME: path.join(temp, 'no-codex'), MEDIA_SKIP_IMPORT: '1', MEDIA_SKIP_RECONCILE: '1', MEDIA_NO_WATCH: '1', MEDIA_CODEX_AUTOCONNECT: '0', SHIGUANG_AUDIO_ANALYSIS: '0', MEDIA_DISABLE_DESKTOP_NATIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 child.stdout.on('data', b => logs += b); child.stderr.on('data', b => logs += b); const exited = new Promise(r => child.once('exit', r));
 async function api(p, body, method) { const response = await fetch(origin + '/api' + p, { method: method ?? (body ? 'POST' : 'GET'), headers: { cookie, origin, 'x-local-token': token, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); const data = await response.json(); assert.ok(response.ok, p + ' ' + JSON.stringify(data)); return data; }
 async function check(name, fn) { await fn(); checks.push(name); console.log('PASS ' + name); }
@@ -116,11 +120,38 @@ try {
     await expect(dlg).toHaveCount(0); await settled(['第3集人物']);
   });
 
+  await check('任务提醒较多时剧名、切集和任务入口都可点击且不重叠', async () => {
+    await page.goto(origin + '/#/materials');
+    await page.reload();
+    await expect(projectInBar(page)).toHaveAttribute('data-project', ids[2]);
+    await expect(page.locator('.ud-entry')).toBeVisible();
+    for(const paper of [false,true]){
+      if(paper){
+        await page.evaluate(()=>localStorage.setItem('shiguang.paperTrial.v1','on'));
+        await page.reload();
+        await expect(page.locator('.sgp-path .ppb-seg').first()).toBeVisible();
+      }
+      for(const width of [1600,1440,1381,1280,1101,900,768,390,320]){
+        await page.setViewportSize({width,height:850});
+        const result=await page.locator('.library-topbar').evaluate(header=>{
+          const items=[...header.querySelectorAll('.ppb-seg,.ppb-step,.topbar-actions>button,.topbar-actions>div,.sgp-path-page,.breadcrumb')].filter(e=>e.offsetWidth);
+          const hit=items.every(e=>{
+            const r=e.getBoundingClientRect();
+            return r.right<=innerWidth+1 && e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+          });
+          return {hit,nameWidth:header.querySelector('[data-segment=series] span').offsetWidth};
+        });
+        assert.ok(result.hit && result.nameWidth>=30, '顶栏布局 '+width+' paper='+paper+' '+JSON.stringify(result));
+      }
+    }
+  });
+
   assert.deepEqual(errors, [], '页面不应出现脚本错误');
   passed = true;
 } finally {
   if (!passed) { console.error(logs.slice(-2000)); if (page) await page.screenshot({ path: path.join(os.tmpdir(), 'creative-topbar-unify-failure.png') }).catch(() => {}); }
   await browser?.close(); child.kill('SIGTERM'); let timer; if (await Promise.race([exited, new Promise(r => timer = setTimeout(() => r('timeout'), 10000))]) === 'timeout') { child.kill('SIGKILL'); await exited; } clearTimeout(timer);
+  await fs.rm(queue.root, { recursive: true, force: true });
   await fs.rm(temp, { recursive: true, force: true });
   console.log(`${checks.length} 项${passed ? '全部通过' : '未全部通过'}`);
 }
