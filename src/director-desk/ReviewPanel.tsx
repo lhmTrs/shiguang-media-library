@@ -96,7 +96,7 @@ export function ReviewPanel({data,video,frame,total,seek,jump,marks,onSaved,refr
     {busy&&<p role="status">正在核对…</p>}{info&&<p role="status">{info}</p>}
     {error&&<p role="alert">{error}</p>}{copy&&<textarea readOnly onFocus={e=>e.target.select()} value={copy}/>}
     {panel&&<fieldset disabled={busy} className="dd-editor">
-      {panel==='当次资料'&&<Originals {...common} snapshot={snapshot}/>}
+      {panel==='当次资料'&&<Originals key={V} {...common} video={video} snapshot={snapshot}/>}
       {panel==='校正切点'&&((replacement||snapshot)&&total&&data.status.timingRevision?<>
         {replacement&&<p>正在为新补录的 v{replacement.revision} 重新对应。保留原来的帧范围，请逐段重新指明对应镜号。保存后才会切换原文。</p>}
         <Cuts key={(replacement||snapshot)!.id} {...common} snapshot={(replacement||snapshot)!} timing={data.status.timingRevision} total={total}

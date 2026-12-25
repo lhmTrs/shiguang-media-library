@@ -1,3 +1,5 @@
+import {photoHttp} from './helpers/director-photo-http.mjs';
+import {photoProof} from '../server/director-review/reference-photos.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
@@ -97,6 +99,8 @@ test('real video preparation is split, frame boundaries are exact, and immutable
   const empty=await review.workspace(p,s,v,clipTime(375));
   assert.equal(empty.snapshotSummary,null);
   assert.equal(empty.notes.state,'ready');
+  const reused=await review.photos.resolve(p,s,v,{sha256:ref.sha256,byteSize:png.length,proof:photoProof([libraryId,p,s,v],png)});
+  assert.equal(reused.ref.assetVersionId,ref.assetVersionId);
   const request={requestId:randomUUID(),expectedContentVersionId:v,expectedRevision:0,actor:{kind:'user'},snapshot:draft(randomUUID(),{references:{orderVersion:'src-v1',items:[{...ref,order:1,role:'reference'}]}})};
   const saved=await review.addSnapshot(p,s,v,request);
   assert.equal(saved.snapshot.createdBy.kind,'user');
@@ -258,6 +262,7 @@ test('application serves the version-pinned range through its ordinary session a
     assert.deepEqual(history.items.map(n=>n.text),['','合成实际观察']);
     assert.equal((await (await call(V+'/notes?view=personal&mappingId='+mapping.id)).json()).total,1);
     assert.equal((await (await call(V+'/workspace')).json()).notes.state,'ready');
+    await photoHttp({origin,cookie,session,p,s,v,P,V,call,draft});
   } finally {
     if(!ended){
       if(process.platform==='win32'){

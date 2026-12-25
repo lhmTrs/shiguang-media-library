@@ -137,6 +137,14 @@ export function snapshotInput(v) {
   object(ref,['orderVersion','manifestSha256','items'],p+'.references');
   const items=array(ref.items,p+'.references.items',100).map((r,i)=>{
     const q=p+'.references.items['+i+']';
+    if(r?.source==='hosted'){
+      object(r,['order','role','source','mediaAssetId','sha256','originalLabel'],q);
+      if(r.order!==i+1) invalid(q+'.order');
+      if(!hashOK(r.sha256)) invalid(q+'.sha256');
+      return {order:r.order,role:choice(r.role,['reference','first_frame','last_frame'],q+'.role'),
+        source:'hosted',mediaAssetId:uuid(r.mediaAssetId,q+'.mediaAssetId'),sha256:r.sha256,
+        originalLabel:metadata(r.originalLabel??null,q+'.originalLabel')};
+    }
     object(r,['order','role','assetId','assetVersionId','sha256','originalLabel'],q);
     const {order,role,...identity}=r;
     if(order!==i+1) invalid(q+'.order','参考图顺序须从1连续编号');

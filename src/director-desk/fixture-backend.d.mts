@@ -28,8 +28,11 @@ export type FixtureOverride = {
   timingDelayMs?: number;
   errors?: Partial<Record<'entry' | 'prepare' | 'workspace' | 'snapshot' | 'timing' | 'frames' | 'head', {status: number; code: string; message?: string}>>;
   snapshot?: 'missing';
+  snapshotId?: string;
+  references?: import('./contract').ImageRef[];
+  designShots?: import('./contract').DesignShotDto[];
   submission?: {fullText: string | null; globalRanges: {startByte: number; endByte: number}[]; shotRanges: {shotId: string; ranges: {startByte: number; endByte: number}[]}[]; mode?: 'verified_ranges' | 'unsegmented'};
-  claims?: {fieldPath: string; state: 'verified' | 'unverified' | 'missing'; basisLabel: string | null}[];
+  claims?: {fieldPath: string; state: 'verified' | 'unverified' | 'missing'; basisLabel: string | null; basisSha256?: string | null}[];
   originals?: Record<string, ReviewText>;
   plans?: Record<string, [number, number] | null>;
   storyboardDocument?: {text: string | null; sha256: string | null; state: 'available' | 'missing'};

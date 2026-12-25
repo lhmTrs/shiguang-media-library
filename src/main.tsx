@@ -292,7 +292,7 @@ async function establishLocalSession(force = false): Promise<LocalSession> {
   finally { sessionEstablishing = null; }
 }
 async function readLibraryIdentity(){return(await establishLocalSession(true)).instanceId;}
-async function api<T = unknown>(url: string, body?: unknown, method?: string, options?: { signal?: AbortSignal }): Promise<T> {
+async function api<T = unknown>(url: string, body?: unknown, method?: string, options?: { signal?: AbortSignal; reviewUploadId?: string }): Promise<T> {
   const verb = (method || (body ? 'POST' : 'GET')).toUpperCase();
   if (url === '/session' && verb === 'GET') return await establishLocalSession() as T;
   const projectRequest = /^\/(?:projects|project-series|project-scripts|director-review)(?:[/?]|$)/.test(url);
@@ -306,6 +306,8 @@ async function api<T = unknown>(url: string, body?: unknown, method?: string, op
     // FormData: leave Content-Type unset so the browser writes the multipart boundary itself.
     const binary = body instanceof Blob, form = body instanceof FormData;
     if (body && !form) headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json';
+    if (options?.reviewUploadId && binary && verb==='PUT' && url.startsWith('/director-review/projects/'))
+      headers['X-Review-Upload-Id'] = options.reviewUploadId;
     if (verb !== 'GET') headers['X-Local-Token'] = sentToken;
     if (projectRequest) {
       if (libraryIdentityChanged) throw libraryIdentityError();
@@ -1173,6 +1175,11 @@ function App() {
       Boolean(document.activeElement?.matches('textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), [contenteditable="true"]'));
   }
   const globalStats=useLibraryStats<Stats>({ready,request:api,readIdentity:readLibraryIdentity,refreshSeconds,blocked:backgroundBlocked}),stats=globalStats.stats;
+  useEffect(()=>{
+    const changed=()=>{void globalStats.refresh(true);};
+    window.addEventListener('shiguang-review-photos-stored',changed);
+    return ()=>window.removeEventListener('shiguang-review-photos-stored',changed);
+  },[globalStats.refresh]);
   const previousJobsActive=useRef(jobsActive);
   useEffect(()=>{if(previousJobsActive.current&&!jobsActive)void globalStats.refresh(true);previousJobsActive.current=jobsActive;},[jobsActive,globalStats.refresh]);
   function fail(e: unknown) {

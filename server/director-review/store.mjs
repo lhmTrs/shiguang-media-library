@@ -1,3 +1,4 @@
+import {ReferencePhotos} from './reference-photos.mjs';
 import {imageSource,refKey,readReviewImage} from './images.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
@@ -30,7 +31,7 @@ function missing() { fail('REVIEW_NOT_FOUND','未找到当前项目的导演台�
 function changed() { fail('REVIEW_CONTENT_CHANGED','视频修订或内容已变化，请重新核对',409); }
 
 export class DirectorReview {
-  constructor(catalog,{libraryId,activity=fn=>fn()}) {
+  constructor(catalog,{libraryId,managedIntake,activity=fn=>fn()}) {
     this.catalog=catalog;
     this.libraryId=libraryId;
     this.activity=activity;
@@ -38,6 +39,7 @@ export class DirectorReview {
     this.schemaDb=null;
     this.editSchemaDb=null;
     this.edits=new ReviewEdits(this);
+    this.photos=new ReferencePhotos(this,managedIntake);
   }
   get db(){return this.catalog.db;}
   get media(){return this.catalog.media;}
@@ -278,14 +280,14 @@ export class DirectorReview {
   projectSnapshot(snapshot,p,s,v) {
     const base=`/api/director-review/projects/${p}/videos/${s}/versions/${v}/snapshots/${snapshot.id}/images/`;
     const projectRef=ref=>{
-      const {availability}=imageSource(this.db,p,ref);
+      const {availability}=imageSource(this.db,p,this.photos.bound(p,ref));
       return {...ref,availability,previewUrl:availability==='available'?
         base+refKey(ref)+'?libraryId='+encodeURIComponent(this.libraryId()):null};
     };
     return {...snapshot,designShots:snapshot.designShots.map(shot=>({...shot,cameraMapRefs:shot.cameraMapRefs.map(projectRef)})),
       references:{...snapshot.references,items:snapshot.references.items.map(projectRef)}};
   }
-  image(p,s,v,snapshotId,key,head) {
+  image(p,s,v,snapshotId,key,head,thumb=false) {
     this.version(p,s,v);uuid(snapshotId,'snapshotId');
     const row=this.row(SNAPSHOTS,p,s,snapshotId);
     if(row?.version_id!==v) missing();
@@ -293,10 +295,13 @@ export class DirectorReview {
     const refs=[...snapshot.references.items,...snapshot.designShots.flatMap(shot=>shot.cameraMapRefs)];
     const ref=refs.find(r=>refKey(r)===key);
     if(!ref) missing();
-    return readReviewImage(this,p,ref,head);
+    return readReviewImage(this,p,this.photos.bound(p,ref),head,thumb);
   }
-  async addSnapshot(p,s,v,input) {
+  async addSnapshot(p,s,v,request) {
     this.version(p,s,v);
+    if(!request||typeof request!=='object'||Array.isArray(request))invalid('body');
+    // Transient possession proofs are not part of the snapshot or retry key.
+    const {referenceProofs,...input}=request;
     object(input,['requestId','expectedContentVersionId','expectedRevision','actor','snapshot'],'body');
     if(input.expectedContentVersionId!==v) changed();
     counter(input.expectedRevision,'expectedRevision');
@@ -306,6 +311,7 @@ export class DirectorReview {
     const entry=await this.entry(p,s);
     if(entry.currentContentVersionId!==v) changed();
     const value=snapshotInput(input.snapshot);
+    await this.photos.verify(p,s,v,value.references.items,referenceProofs);
     const by=actor(input.actor,{kind:'user',actorId:'local-user',displayName:'本机用户'});
     return this.write(p,()=>{
       if(this.source(p,s).revision!==entry.sourceRevision) changed();

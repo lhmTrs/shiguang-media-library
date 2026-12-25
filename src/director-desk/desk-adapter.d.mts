@@ -17,7 +17,7 @@ export function pickClaim(claims: SnapshotDto['evidence']['claims'] | undefined,
 export function originalOf(original: ReviewText | null | undefined): string | null;
 export function deskNote(note: NoteDto): DeskNote;
 export function uniqueNotes(lists: DeskNote[][]): DeskNote[];
-export type SnapshotView = Pick<DeskData, 'promptSplit' | 'segmentationIssue' | 'wholePrompt' | 'storyboardDocument' | 'sharedConstraints' | 'provenance' | 'references' | 'shots'>;
+export type SnapshotView = Pick<DeskData, 'promptSplit' | 'segmentationIssue' | 'wholePrompt' | 'storyboardDocument' | 'sharedConstraints' | 'provenance' | 'references' | 'referenceClaims' | 'shots'>;
 export function snapshotView(snapshot: SnapshotDto, notes?: NoteDto[]): SnapshotView;
 export function segmentsFromSnapshot(snapshot: SnapshotDto, mapping: MappingDto | null): DeskSegment[];
 export function noticeText(code: unknown): string;

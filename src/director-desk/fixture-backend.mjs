@@ -52,7 +52,7 @@ export function buildSubmission() {
 
 function buildSnapshot(o) {
   const sub = o.submission || buildSubmission();
-  const refs = [
+  const refs = Array.isArray(o.references) ? o.references : [
     {order: 1, role: 'reference', assetId: 'asset-a', assetVersionId: 'av-a1', sha256: 'synthetic-a', originalLabel: '人物定妆（合成）', availability: 'available', previewUrl: svg('人物', 210)},
     {order: 2, role: 'reference', assetId: 'asset-b', assetVersionId: 'av-b2', sha256: 'synthetic-b', originalLabel: '院子（合成）', availability: 'available', previewUrl: svg('院子', 140)},
     {order: 3, role: 'first_frame', assetId: 'asset-c', assetVersionId: 'av-c1', sha256: 'synthetic-c', originalLabel: '首帧（合成）', availability: 'mismatch', previewUrl: null},
@@ -64,14 +64,14 @@ function buildSnapshot(o) {
     '7': [{assetId: 'map-7', assetVersionId: 'mv-7', sha256: 'synthetic-map-7', originalLabel: '镜 7 机位（合成）', availability: 'available', previewUrl: svg('机位', 30)},
       {assetId: 'map-7b', assetVersionId: 'mv-7b', sha256: 'synthetic-map-7b', originalLabel: null, availability: 'mismatch', previewUrl: null}],
   };
-  const designShots = SEEDS.map(seed => {
+  const designShots = Array.isArray(o.designShots) ? o.designShots : SEEDS.map(seed => {
     const id = shotId(seed.n), planned = o.plans && id in o.plans ? o.plans[id] : seed.plan;
     return {id, formalShotId: seed.formal, shotNumber: seed.n, title: seed.title, intent: seed.intent,
       original: o.originals && id in o.originals ? o.originals[id] : seed.board !== null ? available(seed.board) : MISSING,
       plannedInSource: null, plannedInClip: planned ? plan(planned[0], planned[1]) : null, cameraMapRefs: cameraMaps[seed.n] || []};
   });
   return {
-    id: 'snap-0001', schemaVersion: 1, recordMode: 'manual_backfill', designShots,
+    id: o.snapshotId || 'snap-0001', schemaVersion: 1, recordMode: 'manual_backfill', designShots,
     sourceRecord: {sourceType: 'manual_document', sourceObjectId: null, sourceRevision: null, label: '合成样例补录', sourceDigest: null},
     storyboardDocument: o.storyboardDocument || {text: SEEDS.map(s => s.board || '').join('\n\n'), sha256: 'synthetic-board', state: 'available'},
     wholeClipIntent: null,
@@ -210,7 +210,7 @@ export function createFixtureTransport(video, mode = 'batch1', override = {}) {
           notices,
         };
       }
-      if (p === `${V()}/snapshots/snap-0001`) { inject('snapshot'); return buildSnapshot(o); }
+      if (p === `${V()}/snapshots/${o.snapshotId || 'snap-0001'}`) { inject('snapshot'); return buildSnapshot(o); }
       if (p === `${V()}/timing`) { inject('timing'); return timingFor(o, !!src.timingRevision, src.timingRevision); }
       if (p === `${V()}/frames`) {
         inject('frames');

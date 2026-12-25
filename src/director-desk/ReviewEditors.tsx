@@ -1,11 +1,16 @@
 import React,{useState} from 'react';
 import type {MappingDto,SnapshotDto} from './contract';
 import {blankShot,makeMapping,makeSnapshot,type Cut} from './reviewModel';
+import type {DeskVideo} from './types';
+import {ReferencePicker,type PhotoSlot} from './ReferencePicker';
 import type {ReviewClient} from './reviewClient';
 
 type Submit=(task:()=>Promise<void>)=>void;
 type Common={client:ReviewClient;V:string;version:string;submit:Submit};
-export function Originals({client,V,version,submit,snapshot}:Common&{snapshot:SnapshotDto|null}){
+export function Originals({client,V,version,submit,snapshot,video}:Common&{video:DeskVideo;snapshot:SnapshotDto|null}){
+  const [slots,setSlots]=useState<PhotoSlot[]>([]);
+  const saving=React.useRef<AbortController|null>(null);
+  React.useEffect(()=>()=>saving.current?.abort(),[client,V]);
   const [rows,setRows]=useState(()=>[blankShot(0)]);
   const [json,setJson]=useState('');
   const [advanced,setAdvanced]=useState(false);
@@ -22,14 +27,23 @@ export function Originals({client,V,version,submit,snapshot}:Common&{snapshot:Sn
     submit(async()=>{
       const draft=advanced?JSON.parse(json):makeSnapshot(rows,form);
       if(draft.recordMode!=='manual_backfill'||draft.evidence?.origin!=='manual_backfill')throw Error('只接受人工补录的当次资料。');
-      await client.post(V+'/snapshots',{requestId:crypto.randomUUID(),expectedContentVersionId:version,
-        expectedRevision:base,actor:{kind:'user'},snapshot:draft});
+      if(saving.current)return;
+      const controller=new AbortController();
+      saving.current=controller;
+      try{
+        const photos=slots.length ? await client.preparePhotos(video,version,slots,controller.signal) : null;
+        controller.signal.throwIfAborted();
+        await client.post(V+'/snapshots',{requestId:crypto.randomUUID(),expectedContentVersionId:version,
+          expectedRevision:base,actor:{kind:'user'},snapshot:photos?{...draft,references:photos.references}:draft,
+          ...(photos?{referenceProofs:photos.referenceProofs}:{})},controller.signal);
+      }finally{saving.current=null;}
     });
   }
   return <form onSubmit={save}>
     <p className="dd-muted">只记录这条候选的当次资料。{snapshot?'保存完整新版本，未填字段不继承，旧版留在历史里。':'留空表示缺稿。'}</p>
-    <label><input type="checkbox" checked={advanced} onChange={e=>setAdvanced(e.target.checked)}/> 导入含机位图、参考顺序的完整快照 JSON</label>
+    <label><input type="checkbox" disabled={slots.length>0} checked={advanced} onChange={e=>setAdvanced(e.target.checked)}/> 导入含机位图、参考顺序的完整快照 JSON</label>
     {advanced?<textarea required aria-label="快照 JSON" rows={9} value={json} onChange={e=>setJson(e.target.value)} placeholder="粘贴 ReviewSnapshotInput，图片须包含版本及摘要"/>:<>
+      <ReferencePicker slots={slots} change={setSlots}/>
       <input name="label" required placeholder="来源或版本依据" aria-label="原文来源"/>
       <textarea name="document" aria-label="整份分镜稿" placeholder="当次分镜全文"/>
       <textarea name="fullText" aria-label="实发全文" rows={4} placeholder="实际发出的提示词全文，保留原文"/>
@@ -50,7 +64,8 @@ export function Originals({client,V,version,submit,snapshot}:Common&{snapshot:Sn
       <button type="button" onClick={()=>setRows([...rows,blankShot(rows.length)])}>添加设计镜</button>
       <label><input name="verified" type="checkbox"/> 我已对照来源核实所填原文</label>
     </>}
-        {error&&<p role="alert">{error}</p>}
+    {slots.length>0&&<small className="dd-muted">新图先收纳，再保存资料。若保存中断，已收纳的照片会保留，重试会先查重。移除全部图片后可切换 JSON 导入。</small>}
+    {error&&<p role="alert">{error}</p>}
     {base!==null&&base!==(snapshot?.revision??0)&&<p>当前切点对应旧稿。历史中已有 v{base}，本次会追加新版本。</p>}
     <button type="submit" disabled={base===null}>保存当次资料</button>
   </form>;

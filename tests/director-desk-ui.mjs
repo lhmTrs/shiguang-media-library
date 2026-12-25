@@ -128,8 +128,10 @@ try {
   await work().getByRole('searchbox', { name: '搜索视频' }).fill('导演台');
   await expect(card('导演台样片_恒定24')).toHaveCount(1);
   if(real){
-    const {integrated}=await import('./helpers/director-review-integration.mjs');
-    await integrated({page,desk,card,preview,seekFrame,check,shots});
+    const {integrated}=process.env.DD_PHOTOS==='1'
+      ? await import('./helpers/director-photos-integration.mjs')
+      : await import('./helpers/director-review-integration.mjs');
+    await integrated({page,desk,card,preview,seekFrame,check,shots,temp});
   }else{
   await card('导演台样片_恒定24').scrollIntoViewIfNeeded();
   const scrollBefore = await library().evaluate(el => { if (el.scrollTop === 0 && el.scrollHeight > el.clientHeight) el.scrollTop = Math.min(24, el.scrollHeight - el.clientHeight); return el.scrollTop; });
