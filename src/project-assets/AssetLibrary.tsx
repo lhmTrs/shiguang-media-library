@@ -1,3 +1,4 @@
+import {useSectionRoute, type Section} from '../section-route';
 import {offset, pageNo, recovered, takePosition, useCapture} from '../reload-position';
 import {useFeedbackToast} from '../global-feedback';
 import React, { useEffect, useRef, useState } from 'react';
@@ -401,9 +402,9 @@ export function AssetLibrary({ focusProject, openSeasonSettings: seasonFocus, ac
   /** 页内「本集 ｜ 公共人物库」切换：走同一套离开确认，只改资产页范围，不改全局当前项目。 */
   function showPublic(on: boolean) {
     const next = on ? publicId : activeProject;
-    if (!next || next === scope || busy || modal || dropJob || !canLeave()) return;
+    if (!next || next === scope || busy || modal || dropJob || !canLeave()) return false;
     // 离开检查通过后才一起切换：取消时仍留在全剧视图，不会先退出全剧
-    applyScope(next); setSeriesView(false);
+    applyScope(next); setSeriesView(false); return true;
   }
   // 宿主切项目前问一次：忙碌、对话框、图片导入中直接拦下；有未保存的资产或剧本修改时沿用原确认文案。
   const switchGuard = useRef<() => boolean>(() => true);
@@ -1301,9 +1302,45 @@ export function AssetLibrary({ focusProject, openSeasonSettings: seasonFocus, ac
   const imageLocked = (b?: Binding | null) => locked || !!currentLook?.archived_at || !!b?.archived_at;
   const activeImageIds = images.filter(b => !b.archived_at).map(b => b.id);
   const jump = (id: string) => { const node = detailScroll.current?.querySelector('#' + id) as HTMLElement | null; node?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
-  const switchKind = (k: Kind) => {
+  type AssetSection = Section<'projectAssets'>;
+  const here: AssetSection = {tab:kind, scope: publicScope ? 'public' : seriesView ? 'series' : undefined};
+  const [destination, setDestination] = useState<{project:string; section:AssetSection} | null>(null);
+  const address = useSectionRoute('projectAssets', active && scopesKnown && !!activeProject, activeProject, (section, explicit) => {
+    setDestination(explicit ? {project:activeProject, section} : null);
+  });
+  function visitAssets(section: AssetSection) {
+    setDestination(null);
+    if (!location.hash.includes('?')) address(here, true);
+    address(section);
+  }
+  function changeScope(next: AssetSection['scope']) {
+    if (next === here.scope) return;
+    if (next === 'public' ? !showPublic(true) : !showSeries(next === 'series')) return;
+    const tab = next === 'public' ? 'character' : publicScope ? readScopePrefs(activeProject).kind : kind;
+    visitAssets({tab,scope:next});
+  }
+  useEffect(() => {
+    if (!active || !destination || destination.project !== activeProject) return;
+    const {tab, scope:next} = destination.section;
+    if (next === 'series' && assetCtx?.project.id !== activeProject) return;
+    if (next !== here.scope) {
+      // Defer the category until the scope change has installed its own defaults.
+      const ok = next === 'public' ? showPublic(true)
+        : (next !== 'series' || !!assetCtx?.series) && showSeries(next === 'series');
+      if (ok) return;
+      address(here, true);
+    } else if (next === 'public') {
+      if (tab !== 'character') address({tab:'character',scope:next}, true);
+    } else if (tab !== kind) switchKind(tab, true);
+    setDestination(null);
+  }, [active, destination, activeProject, assetCtx, here.scope, kind]);
+  const switchKind = (k: Kind, restoring = false) => {
     if (!scriptView && kind === k) return;
-    if (!canLeave()) return;
+    if (busy || modal || dropJob || !canLeave()) {
+      if (restoring) address(here, true);
+      return;
+    }
+    if (!restoring) visitAssets({...here,tab:k});
     setScriptView(false);
     if (kind === k) {
       if (draft?.project_id === scope && draft.kind === k) return;
@@ -1396,10 +1433,10 @@ export function AssetLibrary({ focusProject, openSeasonSettings: seasonFocus, ac
       <div className="ca-head-row">
         <div className="ca-head-title"><h1>项目资产</h1>
           {(!!publicId || !!assetCtx?.series) && <div className="ca-scope-switch" role="group" aria-label="看哪里的资产">
-            <button type="button" aria-pressed={!publicScope && !seriesView} disabled={!currentScope || !!busy || !!modal || !!dropJob} title={currentScope?.name} onClick={() => { if (seriesView) showSeries(false); else showPublic(false); }}><FolderKanban size={13} aria-hidden="true"/><span>{currentScope?.name ?? '未选项目'}</span></button>
+            <button type="button" aria-pressed={!publicScope && !seriesView} disabled={!currentScope || !!busy || !!modal || !!dropJob} title={currentScope?.name} onClick={() => changeScope(undefined)}><FolderKanban size={13} aria-hidden="true"/><span>{currentScope?.name ?? '未选项目'}</span></button>
             {/* 第二期 P2a：当前项目属于某部剧时才有「全剧」；顶栏不变，只改资产页看的层级 */}
-            {!!assetCtx?.series && <button type="button" aria-pressed={!publicScope && seriesView} disabled={!!busy || !!modal || !!dropJob} title={'「' + assetCtx.series.name + '」全剧共享的资产'} onClick={() => showSeries(true)}><Layers size={13} aria-hidden="true"/><span>全剧</span></button>}
-            {!!publicId && <button type="button" aria-pressed={publicScope} disabled={!!busy || !!modal || !!dropJob} onClick={() => showPublic(true)}><Globe2 size={13} aria-hidden="true"/><span>公共人物库</span></button>}
+            {!!assetCtx?.series && <button type="button" aria-pressed={!publicScope && seriesView} disabled={!!busy || !!modal || !!dropJob} title={'「' + assetCtx.series.name + '」全剧共享的资产'} onClick={() => changeScope('series')}><Layers size={13} aria-hidden="true"/><span>全剧</span></button>}
+            {!!publicId && <button type="button" aria-pressed={publicScope} disabled={!!busy || !!modal || !!dropJob} onClick={() => changeScope('public')}><Globe2 size={13} aria-hidden="true"/><span>公共人物库</span></button>}
           </div>}
           {!!assetCtx?.season && !publicScope && <button type="button" className="ca-season-entry" disabled={!!busy || !!modal || !!dropJob} onClick={() => void openSeasonSettings()}>{assetCtx.season.name}设定</button>}</div>
         {!scriptView && <div className="ca-head-tools">

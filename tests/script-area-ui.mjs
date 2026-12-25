@@ -216,12 +216,57 @@ try {
     for (const l of fake.log.filter(l => l.verb !== 'GET')) assert.ok(l.token, l.verb + ' ' + l.path);
   });
 
+  await check('关闭位置记忆后，泳道图列表、单图、阅读和甲方资料支持刷新、前进后退及新窗口', async () => {
+    const isolated = await browser.newContext();
+    await isolated.route('**/api/project-scripts/**', r => fake.handle(r));
+    await isolated.addInitScript(() => localStorage.setItem('shiguang.browserMemory.v1', JSON.stringify({location:false})));
+    const a = await isolated.newPage();
+    const base = origin + '/#/p/' + ep.id + '/project-scripts';
+    const selected = name => expect(a.locator('.sa-tabs [aria-selected=true]')).toContainText(name);
+    const latest = base + '?tab=maps';
+    const list = latest + '&list=1';
+    const detail = latest + '&map=map-1';
+    const reader = a.getByRole('dialog', {name:'泳道图阅读模式'});
+    await a.goto(base);
+    await a.locator('.sa-tabs').getByText('泳道图').click();
+    await expect(a).toHaveURL(latest);
+    await expect(a.locator('.sa-map-view-bar')).toContainText('最新');
+    await a.reload(); await selected('泳道图');
+    await expect(a.locator('.sm-title')).toHaveText(fake.state.maps[1].map.title);
+    await a.getByRole('button', {name:'← 返回泳道图列表'}).click();
+    await expect(a).toHaveURL(list);
+    await a.reload(); await expect(a.locator('.sa-map-cards')).toBeVisible();
+    await a.locator('[data-map-id="map-1"]').click();
+    await expect(a).toHaveURL(detail);
+    await a.reload(); await expect(a.locator('.sa-map-scroll svg')).toBeVisible();
+    await expect(a.locator('.sm-title')).toHaveText(fake.state.maps[0].map.title);
+    await a.getByRole('button',{name:'阅读模式'}).click();
+    await expect(a).toHaveURL(detail + '&read=1');
+    await a.reload(); await expect(reader).toBeVisible();
+    const b = await isolated.newPage();
+    await b.goto(a.url()); await expect(b.locator('.sa-reading-body svg')).toBeVisible(); await b.close();
+    await a.goBack(); await expect(reader).toBeHidden(); await expect(a.locator('.sa-map-scroll svg')).toBeVisible();
+    await a.goBack(); await expect(a.locator('.sa-map-cards')).toBeVisible();
+    await a.goForward(); await expect(a.locator('.sa-map-scroll svg')).toBeVisible();
+    await a.goForward(); await expect(reader).toBeVisible();
+    await a.keyboard.press('Escape'); await expect(a).toHaveURL(detail);
+    await a.locator('.sa-tabs').getByText('甲方资料').click();
+    await a.reload(); await selected('甲方资料');
+    await a.goBack(); await expect(a.locator('.sa-map-scroll svg')).toBeVisible();
+    await a.goto(latest + '&map=not-here&read=1'); await expect(a).toHaveURL(list);
+    await expect(a.locator('.sa-map-cards')).toBeVisible();
+    await a.locator('.sa-tabs').getByText('剧本',{exact:true}).click();
+    await expect(a).toHaveURL(base); await a.goBack(); await selected('泳道图');
+    await isolated.close();
+  });
+
   await check('泳道图标签：列出这一集所有的图（不按版本筛）；每张写画在哪份稿子、和当前稿相同还是已经改过；数字是总数；点开整页看图', async () => {
     // 再挂一张图在 V2 上：V2 定稿后草稿没再改过，所以「和当前稿相同」
     const one = fake.state.maps.find(x => x.map.id === 'map-1'), v2 = fake.state.versions.find(v => v.versionNo === 2);
     fake.state.maps.push({ map: { ...one.map, id: 'map-3', title: '合成样例 · 单版（画在 V2 上）', createdAt: Date.now(), binding: { target: { kind: 'version', id: v2.id } }, isDraftStale: false },
       renderData: { ...one.renderData, binding: { target: { kind: 'version', id: v2.id, versionNo: 2, title: v2.title, displayLabel: 'V2', at: v2.finalizedAt } } }, issues: [] });
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await expect(tab('泳道图')).toContainText('3');
     const cards = area().getByRole('button', { name: /^打开泳道图：/ });
     await expect(cards).toHaveCount(3);
@@ -297,6 +342,7 @@ try {
     assert.ok(eb.y - (tabs.y + tabs.height) < 40 && eb.height < 60, '空状态紧贴标签下方、只有一行：' + JSON.stringify(eb));
     await shot('05b-maps-empty');
     fake.state.maps = saved; await tab('泳道图').click(); await expect(tab('泳道图')).toContainText('3');
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
   });
 
   await check('分页（PR156 独验 P2-1）：版本超过 100 个时原稿存档在第二页也能在历史版本里打开；图超过 100 张时「再显示后面的」能看到并打开第 101 张', async () => {
@@ -314,6 +360,7 @@ try {
     await expect(area().getByRole('document', { name: '剧本正文（只读）' })).toContainText('原稿的合成正文。');
     await backToCurrent();
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await expect(tab('泳道图')).toContainText('101');
     const cards = area().getByRole('button', { name: /^打开泳道图：/ });
     await expect(cards).toHaveCount(100);
@@ -512,6 +559,7 @@ try {
     assert.deepEqual((await historyItems()).map(t => LEGACY.test(t) ? '原稿存档' : t), ['V2', 'V1', '原稿存档']);
     await shot('09-paper-trial');
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await readingModeWorks('线索与画面：毒在他杯里？', '09b-paper-reading');
     await page.evaluate(() => localStorage.removeItem('shiguang.paperTrial.v1'));
   });

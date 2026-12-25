@@ -52,7 +52,7 @@ export function readMemory(): BrowserMemory {
 // The same project context follows every library view, including the asset
 // picker. Legacy links without a prefix are resolved once the library is ready.
 export function libraryRoute(hash: string) {
-  const match = /^#\/(?:p\/([^/]*)\/)?([^/]+)$/.exec(hash);
+  const match = /^#\/(?:p\/([^/]*)\/)?([^/]+)$/.exec(hash.split("?", 1)[0]);
   if (!match) return null;
   const view = Object.keys(viewPaths).find(key => viewPaths[key] === match[2]);
   if (!view) return null;

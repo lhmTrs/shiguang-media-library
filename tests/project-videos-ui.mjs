@@ -67,6 +67,25 @@ try {
     await expect(work().locator('.pv-folder-card')).toHaveCount(2);
   });
 
+  await check('不依赖位置记忆，采用筛选和提示词分组能组合刷新', async () => {
+    const other = await browser.newPage();
+    await other.addInitScript(() => localStorage.setItem('shiguang.browserMemory.v1', JSON.stringify({location:false})));
+    await other.goto(page.url());
+    for (const [name, tab] of [['候选','candidate'],['已采用','adopted']]) {
+      const filter = other.locator('.pv-chips button').filter({hasText:name});
+      await filter.click();
+      await expect(other).toHaveURL(page.url()+'?tab='+tab);
+      await other.reload();
+      await expect(filter).toHaveAttribute('aria-pressed','true');
+    }
+    const more = other.getByRole('button',{name:'更多视频操作'});
+    const mode = other.getByRole('menuitemcheckbox',{name:'按参考提示词分组'});
+    await more.click(); await mode.click();
+    await expect(other).toHaveURL(page.url()+'?tab=adopted&mode=prompts');
+    await other.reload(); await more.click(); await expect(mode).toHaveAttribute('aria-checked','true');
+    await other.close();
+  });
+
   await check('布局：未选中时不显示详情；详情先提示词后资料，不挂播放器；页面不整体滚动', async () => {
     await expect(detail()).toHaveCount(0);
     await card('清晨远景.mp4').click(); await expect(detail()).toBeVisible();

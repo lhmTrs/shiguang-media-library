@@ -1,3 +1,4 @@
+import {previousSection, sectionHash} from "./section-route";
 import {forgetReload, loadReload, offset, pageNo, recovered, takePosition, stringIds, textId, useCapture, useTabReload} from './reload-position';
 import {UpdreamTaskEntry} from './updream/UpdreamTaskEntry';
 import {NoticesEntry} from './notices/NoticesEntry';
@@ -124,7 +125,7 @@ import { ProjectAssetWorkspace, type SeasonSettingsFocus } from "./ProjectAssetW
 import { readStoryboardAppearance, storyboardAppearanceKey } from "./storyboard/preferences";
 import type {ShotFocus} from "./storyboard/shot-navigation";
 import { deskSearch, readDeskSearch } from "./director-desk/frame-model.mjs";
-import { initialView, libraryRoute, viewHash, viewPaths, readMemory, memoryKey, readGroups, groupDefaults, navigationGroupsKey, readLayouts, defaultLayout, readSearchPreferences, readVolume, saveStored, removeStored } from "./browser-preferences";
+import { initialView, libraryRoute, viewPaths, readMemory, memoryKey, readGroups, groupDefaults, navigationGroupsKey, readLayouts, defaultLayout, readSearchPreferences, readVolume, saveStored, removeStored } from "./browser-preferences";
 import { clearProjectLocations, emptyProjectLocation, readProjectLocation, recentProjectLimit, saveProjectLocation } from "./browser-preferences";
 import { usePaperTrial } from "./paper/trial";
 import { BackgroundTasks, type TaskSummary } from "./paper/BackgroundTasks";
@@ -540,9 +541,10 @@ function addressProject() {
   const route = libraryRoute(location.hash);
   return route?.project ?? (route?.view === "projectVideos" ? readDeskSearch(location.search)?.projectId : null) ?? null;
 }
-function libraryAddress(view: string, id: string) {
+function libraryAddress(view: string, id: string, openTask = false) {
   const desk = readDeskSearch(location.search);
-  const hash = viewHash(view, id);
+  const hash = sectionHash(view, id, openTask && view === 'promptTemplates'
+    ? '#/prompt-templates?tab=codex' : location.hash);
   if (desk && (view !== "projectVideos" || desk.projectId !== id)) {
     return location.pathname + deskSearch(location.search, null) + hash;
   }
@@ -1660,13 +1662,13 @@ function App() {
     if (!Object.hasOwn(viewPaths, v)) return;
     // 分镜页有未保存修改时，先问「保存 / 放弃 / 留着」（STORYBOARD-CHANGE-LOG v1）；选留着就不切换，浏览器后退也退回分镜页。
     if (!leaveChecked && view === "storyboard" && v !== view) {
-      void confirmStoryboardLeave().then(ok => { if (ok) navigate(v, fromHistory, fromCodexTask, true); else if (fromHistory) history.pushState({ shiguangView: view }, "", libraryAddress(view, activeProject)); });
+      void confirmStoryboardLeave().then(ok => { if (ok) navigate(v, fromHistory, fromCodexTask, true); else if (fromHistory) history.pushState({ shiguangView: view }, "", previousSection(view, activeProject)); });
       return;
     }
     if(!fromCodexTask)cancelCodexNavigation();
     if (!fromHistory) {
       const target = pendingProjectVisit.current || activeProject || addressProject() || "";
-      const address = libraryAddress(v, target);
+      const address = libraryAddress(v, target, fromCodexTask);
       if (location.hash !== address) history.pushState({ shiguangView: v }, "", address);
     }
     if (v !== view) {
@@ -1709,13 +1711,13 @@ function App() {
       ? projects.find(project => project.id === requested)?.id ?? "" : activeProject;
     if (projectsKnown && requested !== null && !target) setNotice(invalidProject);
     if (target !== activeProject) {
-      const previous = libraryAddress(view, activeProject);
+      const previous = previousSection(view, activeProject);
       const destination = location.href;
       const state = history.state;
       // A browser back/forward operation must respect the same draft and busy
       // guards as the project picker, including asynchronous confirmations.
       const resume = () => {
-        if (location.hash !== viewHash(view, activeProject)) return;
+        if (location.hash !== previous) return;
         history.replaceState(state, "", destination);
         syncAddress.current(false, true);
       };

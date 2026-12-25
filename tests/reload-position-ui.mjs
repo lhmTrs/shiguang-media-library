@@ -1,4 +1,5 @@
 // 刷新定位回归。临时 SQLite 库、合成剧集和图片，不写用户库。
+import {syntheticSource} from './helpers/storyboard-fixture.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -27,7 +28,11 @@ try {
   const sessionResponse = await fetch(origin + '/api/session'), session = await sessionResponse.json(); cookie = sessionResponse.headers.get('set-cookie').split(';')[0]; token = session.token;
   const s = await api('/project-series', { name: '穿越计', software: 'jianying', request_id: rid() });
   const s1 = await api(`/project-series/${s.id}/seasons`, { request_id: rid() });
-  for (let i = 1; i <= 46; i++) await api(`/project-series/${s.id}/episodes`, { season_id: s1.id, expected_episode_no: i, request_id: rid() });
+  for (let i = 1; i <= 46; i++) {
+    // The legacy link picks the newest project. Avoid a timestamp tie broken by random ID.
+    if (i === 46) await new Promise(resolve => setTimeout(resolve, 25));
+    await api(`/project-series/${s.id}/episodes`, { season_id: s1.id, expected_episode_no: i, request_id: rid() });
+  }
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
   const context = await browser.newContext({ viewport: { width: 1480, height: 1000 } }); await context.addInitScript(() => localStorage.setItem('shiguang.refreshSeconds', '0'));
   page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
@@ -111,6 +116,71 @@ try {
     await expect(pathBar).toHaveAttribute('data-project', id41);
     await a.goForward();
     await expect(pathBar).toHaveAttribute('data-project', id46);
+    // Keep the tab across episode changes, without taking along a specific map.
+    await a.locator('.sa-tabs').getByText('泳道图').click();
+    await expect(a).toHaveURL(link(id46, 'project-scripts?tab=maps'));
+    await pathBar.locator('[data-segment=episode]').click();
+    await pathBar.locator('.ppb-option[data-target-project="'+id41+'"]').click();
+    await expect(a).toHaveURL(link(id41, 'project-scripts?tab=maps'));
+    await a.reload();
+    await expect(a.locator('.sa-tabs [aria-selected=true]')).toContainText('泳道图');
+    await expect(pathBar).toContainText('第41集');
+    await a.goBack();
+    await expect(pathBar).toContainText('第46集');
+    await expect(a.locator('.sa-tabs [aria-selected=true]')).toContainText('泳道图');
+    await a.goForward();
+    await expect(pathBar).toContainText('第41集');
+    await api('/storyboard/projects/' + id41 + '/initialize', {
+      request_id:rid(),source:syntheticSource(),expected_revision:null,filename:'合成.json',timing:'duration'
+    });
+    for (const [path, group, choices, attr='aria-selected'] of [
+      ['project-scripts','.sa-tabs',[['甲方资料','materials'],['剧本','']]],
+      ['project-usage','.project-toolbar [role=tablist]',[['已使用','used'],['候选素材','']]],
+      ['project-music','.sgm-tabs',[['文件','files'],['歌曲','songs']]],
+      ['project-assets','.ca-tabs:visible',[['场景','scene'],['道具','prop'],['人物','character']]],
+      ['storyboards','.sb-view-tabs',[['待看的修改','pending'],['改动记录','log'],['编辑','']], 'aria-pressed'],
+      ['duplicates','.duplicate-scope',[['音乐','music'],['全部音频','all'],['音效','']], 'aria-pressed'],
+    ]) {
+      await a.goto(link(id41, path));
+      for (const [label, tab] of choices) {
+        const button = a.locator(group).locator('button').filter({hasText:new RegExp('^'+label)});
+        await button.click({timeout:7000});
+        const address = link(id41, path + (tab ? '?tab='+tab : ''));
+        await expect(a).toHaveURL(address);
+        await a.reload();
+        await expect(button).toHaveAttribute(attr, 'true');
+        await expect(pathBar).toHaveAttribute('data-project', id41);
+        await expect(a).toHaveURL(address);
+      }
+    }
+    await a.goto(link(id41, 'project-assets?tab=scene'));
+    const scopes = a.locator('.ca-scope-switch');
+    await expect(a.locator('.ca-tabs:visible [aria-selected=true]')).toContainText('场景');
+    await scopes.getByText('全剧', {exact:true}).click();
+    await expect(a).toHaveURL(link(id41, 'project-assets?tab=scene&scope=series'));
+    await a.reload();
+    await expect(scopes.locator('[aria-pressed=true]')).toContainText('全剧');
+    await expect(a.locator('.ca-tabs:visible [aria-selected=true]')).toContainText('场景');
+    await scopes.getByText('公共人物库').click();
+    await a.reload();
+    await expect(scopes.locator('[aria-pressed=true]')).toContainText('公共人物库');
+    await a.goBack();
+    await expect(scopes.locator('[aria-pressed=true]')).toContainText('全剧');
+    await expect(a.locator('.ca-tabs:visible [aria-selected=true]')).toContainText('场景');
+    const editor = await isolated.newPage();
+    await editor.goto(link(id41, 'project-scripts?tab=maps'));
+    await expect(editor.locator('.sa-tabs [aria-selected=true]')).toContainText('泳道图');
+    await editor.goto(link(id46,'project-scripts'));
+    const body = editor.locator('.ca-project-script textarea');
+    let prompts = 0;
+    editor.on('dialog', async d => {prompts++; await d.dismiss();});
+    await body.fill('未保存的测试稿');
+    await editor.goBack();
+    await expect.poll(() => prompts).toBe(1);
+    await expect(editor).toHaveURL(link(id46,'project-scripts'));
+    await expect(body).toBeVisible();
+    await expect(body).toHaveValue('未保存的测试稿');
+    await editor.close();
     await a.goto(link('missing-project','project-scripts'));
     await expect(a.getByText('链接中的项目或剧集不在当前素材库，请在顶栏重新选择。',{exact:true}).first()).toBeVisible();
     await expect(pathBar).not.toHaveAttribute('data-project', /./);
@@ -192,10 +262,14 @@ try {
     const music=page.locator('.duplicate-scope button').filter({hasText:'音乐'});
     await music.click(); await page.reload();
     await expect(music).toHaveAttribute('aria-pressed','true');
-    // 关闭位置记忆后，原来选中的范围不再恢复。
+    // 关闭位置记忆只影响没有标签的旧链接；显式网址仍可刷新。
     await page.evaluate(()=>localStorage.setItem('shiguang.browserMemory.v1',JSON.stringify({location:false})));
     await page.reload();
+    await expect(page).toHaveURL(/duplicates\?tab=music$/);
+    await expect(music).toHaveAttribute('aria-pressed','true');
+    await page.goto(origin+'/#/duplicates');
     await expect(music).toHaveAttribute('aria-pressed','false');
+    await expect(page.locator('.duplicate-scope [aria-pressed=true]')).toHaveText('音效');
   });
   assert.deepEqual(errors, [], '页面不应出现脚本错误');
   passed = true;

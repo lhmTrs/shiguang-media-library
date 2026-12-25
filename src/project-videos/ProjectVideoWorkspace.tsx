@@ -1,3 +1,4 @@
+import {useSectionRoute} from '../section-route';
 import {offset, recovered, takePosition, useCapture} from '../reload-position';
 import {notifyFeedback, useFeedbackToast} from '../global-feedback';
 import { shortVideoName } from './display-name.mjs';
@@ -288,6 +289,15 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   const folderLabel = (id: string) => id === 'root' ? '项目根目录' : folderTrail(folders, id).map(f => f.name).join(' / ');
   const folderName = folderId === 'all' || folderId === 'root' || folderId === 'reject' ? '项目根目录' : folderLabel(folderId) || '当前文件夹';
   const folderBlocked = (id: string) => !!taskRef.current && !terminal(taskRef.current.receipt) && taskRef.current.kind === 'import' && folderContains(folders, id, taskRef.current.folderId);
+  const address = useSectionRoute('projectVideos', active, projectId, ({tab, prompts}) => {
+    setAdoptionFilter(tab);
+    setView(prompts ? 'prompts' : 'videos');
+  });
+  function selectDisplay(filter: typeof adoptionFilter, prompts: boolean) {
+    setAdoptionFilter(filter);
+    setView(prompts ? 'prompts' : 'videos');
+    address({tab: filter, prompts});
+  }
   useCapture('videos',active && !!collection,()=>({
     folderId,view,queryScope,attentionOnly,adoptionFilter,
     preview:deskRef.current?'':expandedId,time:previewVideo.current?.currentTime,
@@ -332,9 +342,7 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
       }
       const pos=takePosition('videos',projectId);
       if(pos.folderId===targetFolder){
-        if(pos.view==='prompts')setView('prompts');
         if(pos.queryScope==='name'||pos.queryScope==='prompt')setQueryScope(pos.queryScope);
-        if(pos.adoptionFilter==='candidate'||pos.adoptionFilter==='adopted')setAdoptionFilter(pos.adoptionFilter);
         setAttentionOnly(pos.attentionOnly===true);
         selectId=next.videos.find(v=>v.id===pos.selected)?.id;
         const preview=next.videos.find(v=>v.id===pos.preview && v.status!=='changed');
@@ -931,13 +939,13 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
           {!projectEmpty && <label className="pv-search"><Search size={15} aria-hidden="true"/><input type="search" aria-label="搜索视频" value={query} onChange={e => setQuery(e.target.value)} placeholder={folderId === 'all' ? '搜索全部视频' : '搜索当前目录'}/>
             <select aria-label="搜索范围" value={queryScope} onChange={e => setQueryScope(e.target.value as typeof queryScope)}><option value="all">名称和提示词</option><option value="name">只搜名称</option><option value="prompt">只搜提示词</option></select></label>}
           {!projectEmpty && <div className="pv-chips" role="group" aria-label="按采用状态筛选">
-            {(['all', 'candidate', 'adopted'] as const).map(key => <button key={key} type="button" aria-pressed={(adoptionUnknown ? 'all' : adoptionFilter) === key} disabled={adoptionUnknown && key !== 'all'} title={adoptionUnknown && key !== 'all' ? '采用关系待确认' : undefined} onClick={() => setAdoptionFilter(key)}>{{all: '全部', candidate: '候选', adopted: '已采用'}[key]}<span>{key === 'all' ? videos.length : adoptionUnknown ? '—' : videos.filter(v => (key === 'adopted') === (v.adoptedShots?.length ?? 0) > 0).length}</span></button>)}
+            {(['all', 'candidate', 'adopted'] as const).map(key => <button key={key} type="button" aria-pressed={(adoptionUnknown ? 'all' : adoptionFilter) === key} disabled={adoptionUnknown && key !== 'all'} title={adoptionUnknown && key !== 'all' ? '采用关系待确认' : undefined} onClick={() => selectDisplay(key, view === 'prompts')}>{{all: '全部', candidate: '候选', adopted: '已采用'}[key]}<span>{key === 'all' ? videos.length : adoptionUnknown ? '—' : videos.filter(v => (key === 'adopted') === (v.adoptedShots?.length ?? 0) > 0).length}</span></button>)}
             {(attentionCount > 0 || attentionOnly) && <button type="button" className="pv-chip-attention" aria-pressed={attentionOnly} title="文件缺失、待核验、格式不支持或待升级" onClick={() => setAttentionOnly(on => !on)}>需处理<span>{attentionCount}</span></button>}
           </div>}
           <div className="pv-bar-actions">
             <button type="button" className="pv-primary" disabled={importDisabled} title={importUnavailable ? '另一个项目有一笔导入待结束；浏览和切换不受影响' : undefined} onClick={openImport}><Upload size={16}/>导入视频</button>
             {menuWrap('more', <Ellipsis size={18}/>, {label: '更多视频操作', className: 'pv-icon-button'}, <>
-              <button type="button" role="menuitemcheckbox" aria-checked={view === 'prompts'} onClick={() => { setOpenMenu(''); setView(old => old === 'prompts' ? 'videos' : 'prompts'); }}><span>按参考提示词分组</span>{view === 'prompts' && <Check size={14}/>}</button>
+              <button type="button" role="menuitemcheckbox" aria-checked={view === 'prompts'} onClick={() => { setOpenMenu(''); selectDisplay(adoptionFilter, view !== 'prompts'); }}><span>按参考提示词分组</span>{view === 'prompts' && <Check size={14}/>}</button>
               {menuItem(loading ? '正在刷新…' : '刷新视频资料', () => void refresh(), {disabled: loading})}
               {needsUpgrade && <><hr/>{menuItem('升级旧视频…', () => void previewUpgrade(), {disabled: upgradeBlocked, hint: legacyCount !== undefined ? `${legacyCount} 个待升级` : undefined})}</>}
             </>)}

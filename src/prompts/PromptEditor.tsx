@@ -1,3 +1,4 @@
+import {useSectionRoute} from '../section-route';
 import {takePosition, useCapture} from '../reload-position';
 import {useFeedbackToast} from '../global-feedback';
 import React,{useEffect,useRef,useState} from 'react';
@@ -31,7 +32,7 @@ export function PromptEditor({active,request,refreshSeconds,onSettings,activePro
  const dragSource=useRef('');
  const [taskFocus,setTaskFocus]=useState<CodexTaskFocus|null>(null),chatGuard=useRef<()=>void>(()=>{}),taskNavigating=useRef(false);
  // 「填写与复制」与「用 Codex 生成」两个标签；Codex 区保持挂载，只隐藏，切标签不打断生成和草稿。
- const [tab,setTab]=useState<'fill'|'codex'>('fill'),[codexRunning,setCodexRunning]=useState(false),[menu,setMenu]=useState<null|'more'|'library'>(null),moreOpen=menu==='more',libraryOpen=menu==='library';
+ const [tab,showTab]=useState<'fill'|'codex'>('fill'),[codexRunning,setCodexRunning]=useState(false),[menu,setMenu]=useState<null|'more'|'library'>(null),moreOpen=menu==='more',libraryOpen=menu==='library';
  const moreButton=useRef<HTMLButtonElement>(null),libraryButton=useRef<HTMLButtonElement>(null),moreMenu=useRef<HTMLDivElement>(null);
  const menuTrigger=()=>menu==='library'?libraryButton.current:moreButton.current;
  const navigationAbort=useRef<AbortController|null>(null);
@@ -51,6 +52,11 @@ export function PromptEditor({active,request,refreshSeconds,onSettings,activePro
  async function run(fn:()=>Promise<void>){if(busyRef.current)return;busyRef.current=true;setBusy(true);setError('');try{await fn()}catch(e){setError((e as Error).message)}finally{busyRef.current=false;if(alive.current)setBusy(false)}}
  async function reload(){if(saving.current)await saving.current;if(dirty.current&&!confirm('本次输入尚未保存，请先下载备份。确定放弃本次输入并重新读取数据库？'))return;clearTimeout(timer.current);dirty.current=false;const rows=await list();const id=rows.some(r=>r.id===tRef.current?.id)?tRef.current!.id:rows[0]?.id;if(id)install(await api<Template>('/'+id));else{tRef.current=null;setSelected(null);setError('')}}
  async function open(id:string){const n=++seq.current;if(!await flush()||n!==seq.current)return;const t=await api<Template>('/'+id);if(n===seq.current){setTaskFocus(null);install(t);}}
+ const address = useSectionRoute('promptTemplates', active, undefined, ({tab}) => showTab(tab));
+ function setTab(next: 'fill'|'codex') {
+   showTab(next);
+   address({tab:next});
+ }
  useCapture('template',active && !!selected && !deleted,()=>({id:selected?.id,tab}));
  useEffect(()=>{
    alive.current=true;
@@ -61,7 +67,6 @@ export function PromptEditor({active,request,refreshSeconds,onSettings,activePro
      const pos=takePosition('template');
      const match=items.find(item=>item.id===pos.id);
      await open((match||items[0]).id);
-     if(match && pos.tab==='codex' && tRef.current?.id===match.id && !taskNavigating.current)setTab('codex');
    });
    return()=>{alive.current=false;clearTimeout(timer.current)};
  },[]);

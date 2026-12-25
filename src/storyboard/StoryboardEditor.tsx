@@ -1,3 +1,4 @@
+import {useSectionRoute} from '../section-route';
 import {offset, takePosition, textId, useCapture} from '../reload-position';
 import {notifyFeedback, useFeedbackToast} from '../global-feedback';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -41,7 +42,7 @@ export function StoryboardEditor({generationRequest,generationFocus,onGeneration
     const generationReload=useRef<{taskId:string;epoch:number;project:Any;promise:Promise<void>}|null>(null);
     const [connected, setConnected] = useState(false), [connectionError, setConnectionError] = useState('');
   useFeedbackToast(connectionError, {source: '分镜设计', active: visible});
-    const overwrites=useRef<{segment_id:string,name:string}[]>([]);const [customReset,setCustomReset]=useState(0),[reading,setReading]=useState(false),[shotMenu,setShotMenu]=useState<Any>(null),[pendingCount,setPendingCount]=useState<number|null>(null),[view,setView]=useState<'edit'|'pending'|'log'>('edit'),[oldMeta,setOldMeta]=useState<VersionMeta|null>(null),[pendingShots,setPendingShots]=useState<Set<string>>(()=>new Set());
+    const overwrites=useRef<{segment_id:string,name:string}[]>([]);const [customReset,setCustomReset]=useState(0),[reading,showReading]=useState(false),[shotMenu,setShotMenu]=useState<Any>(null),[pendingCount,setPendingCount]=useState<number|null>(null),[view,showView]=useState<'edit'|'pending'|'log'>('edit'),[oldMeta,setOldMeta]=useState<VersionMeta|null>(null),[pendingShots,setPendingShots]=useState<Set<string>>(()=>new Set());
     const history = React.useMemo(()=>historyApi(transport,projectId,()=>token.current),[transport,projectId]);
     const scenePanel=appearance.showScenes, detailPanel=appearance.showDetails, columns=appearance.columns?.length?appearance.columns:DEFAULT_COLUMNS;
     const setScenePanel = (value: boolean | ((before:boolean)=>boolean)) => onAppearanceChange({...appearance,showScenes: typeof value==='function'?value(scenePanel):value});
@@ -58,6 +59,18 @@ export function StoryboardEditor({generationRequest,generationFocus,onGeneration
     const [shotVideo,setShotVideo]=useState<{shotId:string;number:string}|null>(null),shotVideoRef=useRef(shotVideo);shotVideoRef.current=shotVideo;
     const [boardMigration,setBoardMigration]=useState<MigrationView|null>(null);
     const shotVideoApi=useMemo(()=>createShotVideoApi(transport,projectId,()=>token.current),[transport,projectId]),shotSummaries=useShotSummaries(shotVideoApi,visible&&!!project);
+    const address = useSectionRoute('storyboard', visible && !!project && connected, projectId, ({tab,read}) => {
+      showView(tab);
+      showReading(!!read);
+    });
+    function setView(tab: typeof view) {
+      showView(tab);
+      address({tab,read:reading});
+    }
+    function setReading(read: boolean) {
+      showReading(read);
+      address({tab:view,read});
+    }
     useCapture('board',visible && !!project,()=>{
       const table=editorRef.current?.querySelector('.sb-table-scroll');
       return {view,shot:active,scene:sceneFilter,top:table?.scrollTop,left:table?.scrollLeft,
@@ -67,10 +80,8 @@ export function StoryboardEditor({generationRequest,generationFocus,onGeneration
       if(!visible||!project||!connected)return;
       const position=takePosition('board',projectId);
       if(!position.view || modal || shotFocus || generationFocus)return;
-      if(position.view==='pending'||position.view==='log')setView(position.view);
       if(M.timeline(project).some((r:Any)=>r.shot.id===position.shot))setActive(textId(position.shot));
       if(project.scenes.some((s:Any)=>s.id===position.scene))setSceneFilter(textId(position.scene));
-      if(position.reading===true)setReading(true);
       requestAnimationFrame(()=>{
         editorRef.current?.querySelector('.sb-table-scroll')?.scrollTo(offset(position.left),offset(position.top));
       });

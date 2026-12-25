@@ -26,7 +26,7 @@ export function loadReload(library:string,view:string) {
         (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type!=='reload')return '';
     const data=fields(JSON.parse(raw));
     const route=libraryRoute(location.hash);
-    if(data.library!==library || data.view!==view || route?.view!==view ||
+    if((data.hash!==undefined && data.hash!==location.hash) || data.library!==library || data.view!==view || route?.view!==view ||
        (route.project!==null && route.project!==data.project))return '';
     initialProject=textId(data.project);
     pending=fields(data.parts);
@@ -57,7 +57,7 @@ export function useTabReload(library:string,view:string,project:string,remember:
         for(const [name,reader] of readers){
           if(reader.project===undefined || reader.project===project)parts[name]=reader.capture();
         }
-        const raw=JSON.stringify({library,view,project:project || (ready ? "" : initialProject),parts});
+        const raw=JSON.stringify({library,view,hash:location.hash,project:project || (ready ? "" : initialProject),parts});
         if(raw.length<=65536)sessionStorage.setItem(key,raw);
       } catch { /* privacy mode or full storage must not block navigation */ }
     };

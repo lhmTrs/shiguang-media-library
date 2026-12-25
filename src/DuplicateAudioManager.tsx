@@ -1,3 +1,4 @@
+import {useSectionRoute} from './section-route';
 import {pageNo, recovered, takePosition, useCapture} from './reload-position';
 import {useFeedbackToast} from './global-feedback';
 import { useEffect, useState } from "react";
@@ -19,7 +20,7 @@ export function DuplicateAudioManager({ request, play, edit, playingId, isPlayin
 }) {
   const words = usePlatformWords();
   const [resume] = useState(()=>recovered('duplicates'));
-  const [scope, setScope] = useState(resume.scope==='all'||resume.scope==='music'?resume.scope:'sfx'), [force, setForce] = useState(false);
+  const [scope, setScope] = useState<'sfx'|'music'|'all'>(resume.scope==='all'||resume.scope==='music'?resume.scope:'sfx'), [force, setForce] = useState(false);
   const [state, setState] = useState<State>({ active: null, marking: false, report: null });
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   useFeedbackToast(error, {source: '素材管理'});
@@ -46,6 +47,14 @@ export function DuplicateAudioManager({ request, play, edit, playingId, isPlayin
   const keyword = query.trim().toLocaleLowerCase();
   const groups = (report?.groups || []).filter(g => g.files.some(f => [f.name, f.path, f.category, f.sub, f.tags.join(" ")].join(" ").toLocaleLowerCase().includes(keyword)));
   const running = !!state.active || !!state.cleanup || state.marking || busy || !!cleanupReport;
+  const address = useSectionRoute('duplicates', true, undefined, ({tab}) => {
+    if (running && scope !== tab) {
+      address({tab: scope}, true);
+      return;
+    }
+    setScope(tab);
+    setNotice('');
+  });
   const start = () => void action(async () => { await request("/duplicate-audio/start", { scope, force }); });
   const scopeLabel = scope === "music" ? "音乐" : scope === "all" ? "全部音频" : "音效";
   useCapture('duplicates',true,()=>({scope,report:state.report?.id,page:query?1:page}));
@@ -71,7 +80,7 @@ export function DuplicateAudioManager({ request, play, edit, playingId, isPlayin
       {!!report?.groups.length && <button className="danger" title="预览当前检查范围内的全部重复组，不受搜索词限制" disabled={!canTrash || running || loading} onClick={() => { if (report) setCleanupReport(report.id); }}><Trash2 size={16}/>一键清除重复项</button>}
       <button className="primary" disabled={running || loading} onClick={start}><RefreshCw size={16} className={state.active ? "spin" : ""}/>{state.active ? "检查中…" : report ? "重新检查" : "开始检查"}</button>
     </div></section>
-    <div className="duplicate-tools"><div className="duplicate-scope" role="group" aria-label="重复音频检查范围">{[["sfx", "音效"], ["music", "音乐"], ["all", "全部音频"]].map(([value, label]) => <button key={value} aria-pressed={scope === value} disabled={running} onClick={() => { setScope(value); setNotice(""); }}>{label}</button>)}</div>
+    <div className="duplicate-tools"><div className="duplicate-scope" role="group" aria-label="重复音频检查范围">{([["sfx", "音效"], ["music", "音乐"], ["all", "全部音频"]] as const).map(([value, label]) => <button key={value} aria-pressed={scope === value} disabled={running} onClick={() => { setScope(value); address({tab: value}); setNotice(""); }}>{label}</button>)}</div>
       <div className="duplicate-tool-options"><label className="check-label"><input type="checkbox" checked={force} disabled={running} onChange={e => setForce(e.target.checked)}/>完整校验</label>
       <button className="icon-button" title="刷新检测结果" aria-label="刷新检测结果" disabled={busy} onClick={() => setRevision(n => n + 1)}><RefreshCw size={17}/></button>
       <button className="icon-button" title="导出检测报告" aria-label="导出检测报告" disabled={!report} onClick={() => {
