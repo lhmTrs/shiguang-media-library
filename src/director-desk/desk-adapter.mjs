@@ -124,10 +124,42 @@ export function originalOf(original) {
   if (!original || original.state !== 'available' || typeof original.text !== 'string') return null;
   return original.text;
 }
-function image(ref, fallbackLabel) {
-  const available = ref.availability === 'available' && typeof ref.previewUrl === 'string' && !!ref.previewUrl;
-  return {key: `${ref.assetId}:${ref.assetVersionId}:${ref.sha256}`, order: Number.isInteger(ref.order) ? ref.order : null, role: ref.role || 'camera_map',
-    label: ref.originalLabel || fallbackLabel, availability: ref.availability === 'available' && !available ? 'missing' : ref.availability, previewUrl: available ? ref.previewUrl : null};
+/** 只接受服务端返回的同源路径（保留 libraryId 等参数）或合成测试用的 data:image/；拒绝跨源地址。 */
+function safePreviewUrl(url) {
+  if (typeof url !== 'string' || !url) return null;
+  if (url.startsWith('data:image/')) return url;
+  if (url.startsWith('/')) return url.startsWith('//') ? null : url;
+  if (typeof location !== 'undefined') {
+    try {
+      const parsed = new URL(url, location.origin);
+      return parsed.origin === location.origin ? parsed.href : null;
+    } catch { return null; }
+  }
+  return null;
+}
+function image(ref, fallbackLabel, fallbackIndex = 0) {
+  const safeUrl = ref.availability === 'available' ? safePreviewUrl(ref.previewUrl) : null;
+  const available = !!safeUrl;
+  const prefix = Number.isInteger(ref.order) ? `ref-${ref.order}` : `cam-${fallbackIndex}`;
+  const identity = ref.source === 'hosted' ? 'hosted:' + ref.mediaAssetId : ref.assetId + ':' + ref.assetVersionId;
+  return {key: `${prefix}:${identity}:${ref.sha256}`, order: Number.isInteger(ref.order) ? ref.order : null, role: ref.role || 'camera_map',
+    label: ref.originalLabel || fallbackLabel, availability: ref.availability === 'available' && !available ? 'missing' : ref.availability, previewUrl: available ? safeUrl : null, sha256: ref.sha256 ?? null};
+}
+function extractReferenceClaims(claims) {
+  const out = {};
+  for (const c of Array.isArray(claims) ? claims : []) {
+    const m = /^references\.(\d+)$/.exec(String(c?.fieldPath || ''));
+    if (!m) continue;
+    const order = Number(m[1]);
+    if (!Number.isInteger(order) || order < 1) continue;
+    out[order] = {
+      order,
+      label: (c.basisLabel || '').trim() || `参考图 ${order}`,
+      sha256: typeof c.basisSha256 === 'string' ? c.basisSha256 : null,
+      state: String(c.state || 'unverified'),
+    };
+  }
+  return out;
 }
 const NOTE_KIND = {marker: 'note', observation: 'seen', judgment: 'cause'};
 export function deskNote(note) {
@@ -171,14 +203,15 @@ export function snapshotView(snapshot, notes = []) {
     storyboardDocument: doc && doc.state === 'available' && typeof doc.text === 'string' ? deskText(doc.text, storyboardClaim, snapshot.recordMode) : null,
     sharedConstraints: shared !== null ? deskText(shared, submissionClaim, snapshot.recordMode) : null,
     provenance: snapshot.evidence ? {verifiedBy: snapshot.evidence.verifier?.displayName || '', verifiedAt: snapshot.evidence.verifiedAt ? new Date(snapshot.evidence.verifiedAt).toISOString() : ''} : null,
-    references: (snapshot.references?.items || []).slice().sort((a, b) => a.order - b.order).map(r => image(r, `参考图 ${r.order}`)),
+    references: (snapshot.references?.items || []).slice().sort((a, b) => a.order - b.order).map((r, i) => image(r, `参考图 ${r.order}`, i)),
+    referenceClaims: extractReferenceClaims(snapshot.evidence?.claims),
     shots: (snapshot.designShots || []).map(shot => {
       const original = originalOf(shot.original);
       return {
         shotKey: shot.id, number: shot.shotNumber, title: shot.title ?? null, intent: shot.intent ?? null, plan: plannedSeconds(shot.plannedInClip),
         storyboard: original !== null ? deskText(original, storyboardClaim, snapshot.recordMode) : null,
         prompt: split === 'per-shot' && prompts.has(shot.id) ? deskText(prompts.get(shot.id), submissionClaim, snapshot.recordMode) : null,
-        cameraMaps: (shot.cameraMapRefs || []).map((ref, i) => image(ref, `机位图 ${i + 1}`)),
+        cameraMaps: (shot.cameraMapRefs || []).map((ref, i) => image(ref, `机位图 ${i + 1}`, i)),
         notes: deskNotes.filter(n => n.shotKeys.includes(shot.id)),
       };
     }),
@@ -295,9 +328,9 @@ function baseStatus(video) {
 }
 export function emptyData(video, source, contentKey) {
   return {source, status: baseStatus(video), videoId: video.id, contentKey, timeline: null, promptSplit: 'per-shot', segmentationIssue: null, wholePrompt: null,
-    storyboardDocument: null, sharedConstraints: null, provenance: null, references: [], shots: [], segments: []};
+    storyboardDocument: null, sharedConstraints: null, provenance: null, references: [], referenceClaims: {}, shots: [], segments: []};
 }
-const CLEARED = {timeline: null, shots: [], segments: [], references: [], wholePrompt: null, storyboardDocument: null, sharedConstraints: null, provenance: null, segmentationIssue: null};
+const CLEARED = {timeline: null, shots: [], segments: [], references: [], referenceClaims: {}, wholePrompt: null, storyboardDocument: null, sharedConstraints: null, provenance: null, segmentationIssue: null};
 
 /**
  * 打开一条视频的对照。onData 每前进一步收到一份完整数据。

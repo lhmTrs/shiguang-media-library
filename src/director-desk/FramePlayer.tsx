@@ -33,8 +33,8 @@ type Props = {
   rate: number;
   initial: {frame: number | null; time: number | null; playing: boolean};
   onPosition: (position: PlayerPosition) => void;
-  /** 每个播放地址实际读成功（loadedmetadata）或失败时回报：导演台据此确认“播的就是这一版”（勘误第 5 条）。 */
-  onMedia?: (event: {url: string; state: 'loaded' | 'error'}) => void;
+  /** 每个播放地址实际读成功（loadedmetadata）或失败时回报：导演台据此确认“播的就是这一版”（勘误第 5 条）并获取视频原始宽高比。 */
+  onMedia?: (event: {url: string; state: 'loaded' | 'error'; width?: number; height?: number}) => void;
 };
 
 const hasFrameCallback = typeof HTMLVideoElement !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
@@ -246,7 +246,7 @@ export const FramePlayer = forwardRef<FramePlayerHandle, Props>(function FramePl
     seek(start); setReady(true);
     if (!hasFrameCallback) emit({time: start, frame: null, exact: false});
     if (from.playing) handle.play();
-    mediaReport.current?.({url, state: 'loaded'});
+    mediaReport.current?.({url, state: 'loaded', width: element.videoWidth || undefined, height: element.videoHeight || undefined});
   };
 
   if (!url || failed) return <div className="dd-stage dd-stage-empty" role="alert"><AlertCircle size={28}/><p>{failed ? '浏览器无法播放这条视频，请返回生成视频核对文件。' : '没有可用的受保护视频地址，请返回生成视频刷新资料。'}</p></div>;

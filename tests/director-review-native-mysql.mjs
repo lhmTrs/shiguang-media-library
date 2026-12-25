@@ -1,3 +1,4 @@
+import {photoCases} from './helpers/director-reference-cases.mjs';
 // Explicit native test using a private initialized daemon and an owned loopback port.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -64,7 +65,7 @@ test('isolated native MySQL conversion retains director versions, timing, snapsh
     next=await activateAndRestart({storage,lib:f.lib,config,rebuild:(lib,newStorage)=>{
       new Projects(lib).init();
       const assets=new ProjectAssets(lib).init(),board=new StoryboardDatabase(lib,assets).init();
-      const entry=createStoryboardVideo({lib,storyboards:board,command:'ffprobe'});
+      const entry=createStoryboardVideo({lib,storyboards:board,command:'ffprobe',instanceId:f.entry.bindingV2.instanceId});
       const catalog=new ProjectVideos(entry.store,{directory:f.catalog.directory,desktopNative:f.native});
       return {board,entry,catalog,review:new DirectorReview(catalog,{libraryId:()=>newStorage.sourceId})};
     }});
@@ -89,6 +90,7 @@ test('isolated native MySQL conversion retains director versions, timing, snapsh
       owner.edits.reviseNote(p,s,v,note.id,{...noteRevision,text:String(text),requestId:randomUUID(),expectedRevision:2}))));
     assert.deepEqual([a,b].sort(),['fulfilled','rejected']);
     next.owners.board.validateBackup(next.owners.board.backup());
+    await photoCases(owner,p,s,v,f.dir,next.owners.board);
     t.diagnostic('Actual native MySQL 8.2 conversion and fresh owner read-back passed');
   } finally {
     try{

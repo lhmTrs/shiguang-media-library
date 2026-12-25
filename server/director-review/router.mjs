@@ -1,3 +1,5 @@
+import {pipeline} from 'node:stream/promises';
+import {exportPhotos,restorePhotos} from './reference-pack.mjs';
 import express from 'express';
 import {compareTime,counter,decimalInteger,fail,hashOK,invalid,time,uuid} from './model.mjs';
 import {resolveTime} from './timing.mjs';
@@ -45,6 +47,14 @@ export function directorReviewRouter(store,{sendMedia,activity=fn=>fn()}) {
     const {projectId:p,sourceId:s,contentVersionId:v}=req.params;
     try{Promise.resolve(activity(()=>store.media.track(()=>fn(req,res,p,s,v)))).catch(next);}catch(e){next(e);}
   });
+  route('get','/reference-pack',async(_req,res)=>{
+    res.type('application/octet-stream');
+    await pipeline(exportPhotos(store),res);
+  });
+  route('post','/reference-pack',async(req,res)=>{
+    if(!req.is('application/octet-stream'))invalid('pack');
+    res.json(await restorePhotos(store,req));
+  });
   route('get',P+'/entry',async(_req,res,p,s)=>res.json(await store.entry(p,s)));
   route('get',P+'/versions',async(_req,res,p,s)=>res.json(await store.versions(p,s)));
   route('post',P+'/preparations',(req,res,p,s)=>{
@@ -74,6 +84,23 @@ export function directorReviewRouter(store,{sendMedia,activity=fn=>fn()}) {
   route('get',V+'/resolve-time',(req,res,p,s,v)=>{
     const {timing,frames}=store.getTiming(p,s,v,req.query.timingRevision);
     return res.json(resolveTime(timing,frames,target(req.query)));
+  });
+  route('post',V+'/reference-images/resolve',async(req,res,p,s,v)=>{
+    res.json(await store.photos.resolve(p,s,v,req.body));
+  });
+  route('put',V+'/reference-images/:sha256',async(req,res,p,s,v)=>{
+    const result=await store.photos.upload(p,s,v,req.params.sha256,req.get('X-Review-Upload-Id'),async size=>{
+      if(!req.is('application/octet-stream')||Number(req.get('Content-Length'))!==size)invalid('image');
+      const chunks=[];
+      let length=0;
+      for await(const chunk of req){
+        length+=chunk.length;
+        if(length>size)invalid('image');
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    });
+    res.status(result.state==='stored'?201:200).json(result);
   });
   route('get',V+'/snapshots',(_req,res,p,s,v)=>res.json(store.snapshots(p,s,v)));
   route('get',V+'/snapshots/:snapshotId',(req,res,p,s,v)=>res.json(store.snapshot(p,s,v,req.params.snapshotId)));
@@ -122,7 +149,7 @@ export function directorReviewRouter(store,{sendMedia,activity=fn=>fn()}) {
     catch(e){release();throw e;}
   };
   const image=async(req,res,p,s,v)=>{
-    const result=await store.image(p,s,v,req.params.snapshotId,req.params.refKey,req.method==='HEAD');
+    const result=await store.image(p,s,v,req.params.snapshotId,req.params.refKey,req.method==='HEAD',req.query.thumb==='1');
     res.set({'Content-Type':result.type,'Content-Length':String(result.size),'X-Content-Type-Options':'nosniff'});
     res.end(result.bytes??undefined);
   };

@@ -56,7 +56,8 @@ export type CameraMapRef = {
   previewUrl: string | null;
 };
 /** 参考图：比机位图多 order（从 1 连续）和 role。 */
-export type ImageRef = CameraMapRef & {order: number; role: 'reference' | 'first_frame' | 'last_frame'};
+export type ImageRef = (CameraMapRef | (Omit<CameraMapRef,'assetId'|'assetVersionId'> &
+  {source:'hosted';mediaAssetId:string})) & {order: number; role: 'reference' | 'first_frame' | 'last_frame'};
 export type DesignShotDto = {
   id: string;
   /** 旧分镜 ID 可能是 s-… 字符串，不一定是 UUID。 */
@@ -76,7 +77,7 @@ export type SnapshotDto = {
   submission: {fullText: string | null; sha256: string | null; state: 'available' | 'missing'; segmentation: {mode: 'verified_ranges' | 'unsegmented'; globalRanges: ByteRange[]; shotRanges: {shotId: string; ranges: ByteRange[]}[]}};
   references: {orderVersion: string; manifestSha256: string; items: ImageRef[]};
   evidence: {origin: 'manual_backfill' | 'provider_receipt'; verifier: Actor; verifiedAt: number | null;
-    claims: {fieldPath: string; state: 'verified' | 'unverified' | 'missing'; basisLabel: string | null}[]};
+    claims: {fieldPath: string; state: 'verified' | 'unverified' | 'missing'; basisLabel: string | null; basisSha256?: string | null}[]};
   createdBy: Actor; createdAt: number;
 };
 export type SnapshotSummary = {id: string; revision: number; createdAt: number; createdBy: Actor;

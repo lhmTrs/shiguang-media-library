@@ -29,7 +29,11 @@ export type ReviewTiming = {
 };
 export type ReviewFrame = {frameIndex:number;start:ReviewTime;endExclusive:ReviewTime;originalPts:string;keyFrame:boolean};
 export type ReviewImageInput = {assetId:UUID;assetVersionId:UUID;sha256:string;originalLabel?:string|null};
-export type ReviewImage = ReviewImageInput & {availability:'available'|'missing'|'mismatch';previewUrl:string|null};
+export type ReviewHostedInput = {source:'hosted';mediaAssetId:UUID;sha256:string;originalLabel?:string|null};
+export type ReviewReferenceInput = ReviewImageInput | ReviewHostedInput;
+export type ReviewReferenceProofs = Record<UUID,string>;
+type ReviewPreview = {availability:'available'|'missing'|'mismatch';previewUrl:string|null};
+export type ReviewImage = ReviewImageInput & ReviewPreview;
 export type ReviewText = {text:string|null;sha256:string|null;state:'available'|'missing'};
 export type ReviewPlanRange = {start:string;end:string;timeBase:ReviewTime['timeBase']};
 export type ReviewShot = {
@@ -51,14 +55,14 @@ export type ReviewSnapshot = ReviewSnapshotSummary & {
   designShots:ReviewShot[];storyboardDocument:ReviewText;wholeClipIntent:string|null;
   submission:{fullText:string|null;sha256:string|null;state:'available'|'missing';segmentation:{
     mode:'verified_ranges'|'unsegmented';globalRanges:ReviewByteRange[];shotRanges:{shotId:UUID;ranges:ReviewByteRange[]}[]}};
-  references:{orderVersion:string;manifestSha256:string;items:(ReviewImage & {order:number;role:'reference'|'first_frame'|'last_frame'})[]};
+  references:{orderVersion:string;manifestSha256:string;items:(ReviewReferenceInput & ReviewPreview & {order:number;role:'reference'|'first_frame'|'last_frame'})[]};
   generation:{provider:string|null;modelId:string|null;requestedParameters:Record<string,string|number|boolean>|null;taskId:string|null};
   evidence:ReviewEvidence;
 };
 export type ReviewSnapshotInput = Omit<ReviewSnapshot,keyof ReviewSnapshotSummary|'designShots'|'references'> & {
   recordMode:'manual_backfill';
   designShots:(Omit<ReviewShot,'cameraMapRefs'> & {cameraMapRefs:ReviewImageInput[]})[];
-  references:{orderVersion:string;manifestSha256?:string|null;items:(ReviewImageInput & {order:number;role:'reference'|'first_frame'|'last_frame'})[]};
+  references:{orderVersion:string;manifestSha256?:string|null;items:(ReviewReferenceInput & {order:number;role:'reference'|'first_frame'|'last_frame'})[]};
 };
 export type ReviewContext = {
   shot:ReviewShot|null;originalText:string|null;submission:{mode:'verified_ranges'|'unsegmented';shotText:string|null;fullText:string|null;globalText:string[]};

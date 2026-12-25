@@ -560,7 +560,8 @@ const updreamProgress = new UpdreamProgress({dataDir,queueDir:process.env.MEDIA_
 app.use('/api/updream-progress',updreamProgressRouter(updreamProgress,{withActivity:fn=>uploadHost.track(fn)}));
 app.use('/api/file-intake',fileIntakeRouter(fileIntake,intakeNative,{sendMedia,withActivity:fn=>uploadHost.track(fn)}));
 const directorReviewActivity=fn=>uploadHost.track(fn);
-const directorReview=new DirectorReview(projectVideos,{libraryId:()=>mysqlStorage.sourceId,activity:directorReviewActivity});
+const directorReview=new DirectorReview(projectVideos,{managedIntake,libraryId:()=>mysqlStorage.sourceId,activity:directorReviewActivity});
+storyboard.store.reviewOwner=directorReview;
 app.use("/api/director-review",directorReviewRouter(directorReview,{sendMedia,activity:directorReviewActivity}));
 app.use("/api/project-videos",projectVideoRouter(projectVideos,{sendMedia,rememberTarget:target=>intakePreferences.remember([target]),withActivity:fn=>uploadHost.track(fn)}));
 app.use("/api/project-music",projectMusicRouter(projectMusic,{sendMedia,withActivity:fn=>uploadHost.track(fn),folders:projectMusicFolders}));

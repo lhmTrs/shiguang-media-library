@@ -54,7 +54,9 @@ export type DeskSegment = RawSegment & {
 };
 
 /** 参考图或机位图。只有 available 且带后端给的 previewUrl 才尝试显示；取图失败时显示读不到，不换最新版。 */
-export type DeskImage = {key: string; order: number | null; role: string; label: string; availability: 'available' | 'missing' | 'mismatch'; previewUrl: string | null};
+export type DeskImage = {key: string; order: number | null; role: string; label: string; availability: 'available' | 'missing' | 'mismatch'; previewUrl: string | null; sha256?: string | null};
+/** 旧快照仅在 evidence.claims 中留有 references.N 记录时的降级提示（只读展示，不伪造图源）。 */
+export type ReferenceClaimHint = {order: number; label: string; sha256: string | null; state: string};
 
 /** 只看片的原因（勘误第 4、5、19、20 条）。 */
 export type WatchReason = 'content-changed' | 'source-replaced' | 'media-unverified' | 'preparation-timeout' | 'preparation-failed'
@@ -106,6 +108,7 @@ export type DeskData = {
   sharedConstraints: DeskText | null;
   provenance: {verifiedBy: string; verifiedAt: string} | null;
   references: DeskImage[];
+  referenceClaims?: Record<number, ReferenceClaimHint>;
   shots: DeskShot[];
   segments: DeskSegment[];
 };

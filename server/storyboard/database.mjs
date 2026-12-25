@@ -1,3 +1,4 @@
+import {hostedEntries,missingPhotos} from '../director-review/reference-pack.mjs';
 import {reviewBackup,restoreReviewRows,validateReviewBackup} from '../director-review/backup.mjs';
 import {withSegments, validateSegmentSave, segmentSummary, reconcileSegmentCuts} from './shared/segments.mjs';
 import {StoryboardHistory,changeAuthor} from './history.mjs';
@@ -389,6 +390,8 @@ export class StoryboardDatabase {
       return {restored:true,documents:input.tables.storyboard_documents.length};
     });
     const cleanups=input.tables.storyboard_documents.map(d=>this.history.afterCommit({document_id:d.id}).history_cleanup);
+    const entries=hostedEntries(input.director_review?.director_review_snapshots);
+    if(entries.length)restored.referencePhotos=await missingPhotos(this.reviewOwner,entries);
     return {...restored,history_cleanup:cleanups.includes('failed')?'failed':'complete'};
   }
 }

@@ -1,0 +1,107 @@
+import {strict as assert} from 'node:assert';
+import {randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import path from 'node:path';
+import {Readable} from 'node:stream';
+import {buffer} from 'node:stream/consumers';
+import {exportPhotos,restorePhotos} from '../../server/director-review/reference-pack.mjs';
+import fs from 'node:fs/promises';
+import {ManagedIntakeCatalog} from '../../server/file-intake/media-catalog.mjs';
+import {photoProof} from '../../server/director-review/reference-photos.mjs';
+import {sha256} from '../../server/director-review/model.mjs';
+import {refKey} from '../../server/director-review/images.mjs';
+import {validateReviewBackup,reviewBackup,restoreReviewRows} from '../../server/director-review/backup.mjs';
+
+export const picture=(color='red',format='png')=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i',
+  'color=c='+color+':s=600x400','-frames:v','1','-f','image2pipe','-c:v',format,'pipe:1']);
+
+export async function photoCases(owner,p,s,v,dir,board){
+  const {catalog,db,photos}=owner;
+  const libraryId=owner.libraryId();
+  photos.intake=await new ManagedIntakeCatalog({catalog,assets:board.assets,dataDir:catalog.lib.dataDir,
+    directory:path.join(dir,'owned'),libraryId}).init();
+  const png=picture(),hash=sha256(png),proof=photoProof([libraryId,p,s,v],png);
+  const info={sha256:hash,byteSize:png.length,proof};
+  const resolve=()=>photos.resolve(p,s,v,info);
+  const count=()=>db.prepare("SELECT count(*) AS n FROM assets WHERE kind='photo'").get().n;
+  const sidebar=()=>catalog.lib.stats().kinds.find(k=>k.kind==='photo')?.n??0;
+  const baseline=count(),before=sidebar();
+  await assert.rejects(photos.resolve(p,s,v,{...info,byteSize:25*1024*1024+1}),{status:400});
+  await assert.rejects(photos.resolve(randomUUID(),s,v,info),{status:404});
+  const fake=png.subarray(0,16),bad=sha256(fake);
+  const invalid=await photos.resolve(p,s,v,{sha256:bad,byteSize:fake.length,proof:photoProof([libraryId,p,s,v],fake)});
+  await assert.rejects(photos.upload(p,s,v,bad,invalid.uploadId,async()=>fake),{status:422});
+  assert.equal(count(),baseline);
+  const results=await Promise.all([resolve(),resolve()]);
+  assert.deepEqual(results.map(r=>r.state).sort(),['pending','upload']);
+  const ticket=results.find(r=>r.state==='upload');
+  const put=(uploadId,b)=>photos.upload(p,s,v,hash,uploadId,async()=>b);
+  await assert.rejects(put(randomUUID(),png),{status:403});
+  await assert.rejects(put(ticket.uploadId,Buffer.alloc(png.length)),{status:409});
+  assert.equal(count(),baseline);
+  const {ref,state}=await put((await resolve()).uploadId,png);
+  assert.equal(state,'stored');
+  assert.equal(count(),baseline+1);
+  const row=db.prepare('SELECT * FROM assets WHERE id=?').get(ref.mediaAssetId);
+  assert.equal(sidebar(),before+1);
+  assert.equal(row.kind,'photo');
+  assert.equal(path.basename(path.dirname(row.path)),'导演台参考图');
+  assert.deepEqual(await resolve(),{state:'reuse',ref});
+  await assert.rejects(photos.resolve(p,s,v,{...info,proof:hash}),{status:403});
+  const items=['reference','first_frame'].map((role,i)=>({...ref,order:i+1,role,originalLabel:'图'+(i+1)}));
+  const input={requestId:randomUUID(),expectedContentVersionId:v,expectedRevision:owner.snapshots(p,s,v).revision,
+    actor:{kind:'user'},snapshot:{schemaVersion:1,recordMode:'manual_backfill',sourceRecord:{sourceType:'manual_document'},
+    designShots:[],storyboardDocument:{text:'原稿'},submission:{fullText:'[图1][图2]'},references:{orderVersion:'1',items},
+    evidence:{origin:'manual_backfill',verifier:{kind:'user',actorId:'local-user',displayName:'测试'},verifiedAt:null,claims:[]}}};
+  await assert.rejects(owner.addSnapshot(p,s,v,input),{status:403});
+  input.referenceProofs={[ref.mediaAssetId]:proof};
+  const mixed=structuredClone(input);
+  mixed.snapshot.references.items[0].assetId=randomUUID();
+  await assert.rejects(owner.addSnapshot(p,s,v,mixed),{status:400});
+  const {snapshot}=await owner.addSnapshot(p,s,v,input);
+  await assert.rejects(owner.addSnapshot(p,s,v,{...input,requestId:randomUUID()}),{code:'REVIEW_REVISION_CONFLICT'});
+  assert.equal((await owner.addSnapshot(p,s,v,input)).replayed,true);
+  assert.equal(snapshot.references.items.length,2);
+  assert.equal(count(),baseline+1);
+  const get=(head=false,thumb=false)=>owner.image(p,s,v,snapshot.id,refKey(ref),head,thumb);
+  assert.deepEqual((await get()).bytes,png);
+  assert.equal((await get(true)).size,png.length);
+  assert.equal((await get(false,true)).type,'image/jpeg');
+  assert.throws(()=>owner.image(p,s,v,snapshot.id,'wrong',false),{status:404});
+  const backup=reviewBackup(db);
+  assert.ok(!JSON.stringify(backup).includes(proof));
+  const projects=[{id:p,project_kind:'normal'}];
+  validateReviewBackup(backup,projects);
+  const base=Object.fromEntries(Object.entries(backup).slice(0,4));
+  base.director_review_requests=base.director_review_requests.filter(r=>['prepare','snapshot.append'].includes(JSON.parse(r.data_json).operation));
+  validateReviewBackup(base,projects);
+  board.tx(()=>restoreReviewRows(db,base));
+  assert.deepEqual(reviewBackup(db),backup);
+  board.reviewOwner=owner;
+  const json=board.backup();
+  board.validateBackup(json);
+  const pack=await buffer(Readable.from(exportPhotos(owner)));
+  const restore=b=>restorePhotos(owner,Readable.from([b.subarray(0,12),b.subarray(12)]));
+  const moved=path.join(path.dirname(row.path),'renamed.png');
+  await fs.rename(row.path,moved);
+  db.prepare('UPDATE assets SET path=?,name=? WHERE id=?').run(moved,'renamed.png',row.id);
+  assert.deepEqual((await get()).bytes,png);
+  db.prepare('UPDATE assets SET sha256=NULL WHERE id=?').run(row.id);
+  assert.deepEqual(await resolve(),{state:'reuse',ref});
+  await fs.writeFile(moved,picture('blue'));
+  await assert.rejects(restore(pack),{status:409});
+  assert.equal(count(),baseline+1);
+  await assert.rejects(get(),{status:409});
+  await fs.unlink(moved);
+  await assert.rejects(get(),{status:404});
+  const result=await board.restore(json);
+  assert.deepEqual(result.referencePhotos,{includedInJson:false,missing:[hash],mismatch:[],unchecked:[]});
+  await assert.rejects(restore(pack.subarray(0,-1)),{status:400});
+  assert.equal(count(),baseline+1);
+  assert.deepEqual(await restore(pack),{images:1,imported:1,reused:0});
+  assert.deepEqual((await get()).bytes,png);
+  assert.deepEqual(await restore(pack),{images:1,imported:0,reused:1});
+  assert.deepEqual((await board.restore(json)).referencePhotos.missing,[]);
+  assert.deepEqual(reviewBackup(db),backup);
+  return {ref,png,snapshot,pack,json};
+}
