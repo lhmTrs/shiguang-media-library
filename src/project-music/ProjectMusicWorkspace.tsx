@@ -1,3 +1,4 @@
+import {useSectionRoute} from '../section-route';
 import {takePosition, useCapture} from '../reload-position';
 // 项目音乐页：新画风试点。只用 --sg-* 变量，不改现有 --c-* 和其他页面。
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -28,7 +29,15 @@ export function ProjectMusicWorkspace({active, projectId, projects, request}: Pr
   const words = usePlatformWords();
   const [palette, setPalette] = usePalette();
   const [tab, setTabState] = useState<Tab>(readTab);
-  const setTab = (t: Tab) => { setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* 只在本页记住 */ } };
+  const address = useSectionRoute('projectMusic', active && !!projectId, projectId, (section, explicit) => {
+    if (!explicit) return;
+    if (section.tab === 'files') setCompare(null);
+    setTabState(section.tab);
+  });
+  const setTab = (t: Tab) => {
+    if (!location.hash.includes('?')) address({tab}, true);
+    address({tab:t});
+    setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* 只在本页记住 */ } };
   const [data, setData] = useState<MusicCollection | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -78,7 +87,6 @@ export function ProjectMusicWorkspace({active, projectId, projects, request}: Pr
   useEffect(()=>{
     if(!active || !projectId || data?.projectId!==projectId)return;
     const pos=takePosition('music',projectId);
-    if(pos.tab==='files'||pos.tab==='songs')setTabState(pos.tab);
     const match=songs.find(s=>s.id===pos.id);
     if(match)setSelected(old=>({...old,[projectId]:match.id}));
   },[active,projectId,data,songs]);

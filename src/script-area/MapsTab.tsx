@@ -1,3 +1,4 @@
+import type {Section} from '../section-route';
 import {offset, recovered, takePosition, useCapture} from '../reload-position';
 // 「泳道图」标签：这一集所有的图（不按版本筛）。每张写清画在哪份稿子上、那份和当前稿是否相同。用户只看，不在这里编辑。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -54,7 +55,7 @@ function countText(d: MapDetail | undefined) {
   return ai ? `AI 补了 ${ai} 处` : '没有 AI 补的';
 }
 
-export function MapsTab({ projectId, request, list, currentDigest, onBack }: { projectId: string; request: ScriptRequest; list: ReturnType<typeof useMapList>; /** 当前稿（已保存的草稿）的摘要；不知道时为 null。 */ currentDigest: string | null; onBack?: () => void }) {
+export function MapsTab({ projectId, request, list, currentDigest, section, visit }: { projectId: string; request: ScriptRequest; list: ReturnType<typeof useMapList>; /** 当前稿（已保存的草稿）的摘要；不知道时为 null。 */ currentDigest: string | null; section: Section<'projectScripts'>; visit: (id?:string, read?:boolean, replace?:boolean)=>void }) {
   const maps = list.items;
   // 图画在哪份稿子上：按「项目 + 种类 + id」记那份的摘要（null 表示没算出来），同一份只读一次
   const [targetDigests, setTargetDigests] = useState<Record<string, string | null>>({});
@@ -88,30 +89,43 @@ export function MapsTab({ projectId, request, list, currentDigest, onBack }: { p
       .catch(e => { if (alive.current) setDetails(x => ({ ...x, [k]: { error: errorText(e) } })); })
       .finally(() => inflight.current.delete(k));
   }, [projectId, request]);
-  const [open, setOpenState] = useState<string | null>(null);
-  // 点开任一张卡片都要能取到详情：先预取的只是前 30 张，其余点开时再取（PR154 独验 P2-2）
-  const openMap = (id: string) => { setOpenState(id); load(id, true); const m = maps.find(x => x.id === id); if (m) loadTarget(m.binding.target); };
-  useEffect(() => { setOpenState(null); }, [projectId]);
-  useEffect(() => { for (const m of maps.slice(0, 30)) { load(m.id); loadTarget(m.binding.target); } }, [maps, load, loadTarget]);
-
-  const [reading, setReading] = useState(false);
+  // A link may point past the first page. Resolve it against this episode's
+  // list before fetching details; a deleted/foreign id falls back to the list.
+  // The API sorts by upload time (newest first), including draft snapshots.
+  // Only the generic tab follows new uploads. Explicit links stay pinned.
+  const latest = section.tab === 'maps' && !section.map && !section.list;
+  const target = latest && !list.error ? maps[0] : maps.find(m => m.id === section.map);
+  const open = target?.id;
+  const reading = !!open && !!section.read;
   const readButton = useRef<HTMLButtonElement>(null);
   const closeReading = useCallback(() => {
-    setReading(false);
+    visit(open);
     readButton.current?.focus({preventScroll:true});
-  }, []);
+  }, [visit, open]);
+  useEffect(() => { if (!open) for (const m of maps.slice(0, 30)) { load(m.id); loadTarget(m.binding.target); } }, [maps, open, load, loadTarget]);
   useCapture('map',!!open,()=>({id:open,reading,count:100*Math.ceil(maps.length/100),
     top:document.querySelector(reading?'.sa-reading-body':'.sa-map-scroll')?.scrollTop}),projectId);
   const restore=useRef<{id:string;top:number}|null>(null);
   useEffect(()=>{
-    if(!projectId||list.loading||list.error)return;
+    if (list.loading) return;
+    // If refreshing failed, the cached list is useful, but its first entry
+    // cannot be called the latest. Keep the list visible for the retry.
+    if (list.error) {
+      if (latest && maps.length) visit(undefined, false, true);
+      return;
+    }
+    if (!section.map && !latest) return;
+    if (!target) {
+      if (!section.map) return;
+      if (maps.length < list.total && maps.length < 5000) list.loadMore();
+      else visit(undefined, false, true);
+      return;
+    }
     const pos=takePosition('map',projectId);
-    const target=maps.find(m=>m.id===pos.id);
-    if(!target||open)return;
-    restore.current={id:target.id,top:offset(pos.top)};
-    openMap(target.id);
-    setReading(pos.reading===true);
-  },[maps,list.loading,list.error,projectId,open]);
+    if (pos.id === target.id) restore.current={id:target.id,top:offset(pos.top)};
+    load(target.id, !!section.map);
+    loadTarget(target.binding.target);
+  },[section.map, latest, target, list.loading, list.error, list.total, maps.length, projectId, load, loadTarget, visit]);
   const current = open ? details[keyOf(open)] : undefined;
   useEffect(()=>{
     if(!current||!('map' in current)||!restore.current||restore.current.id!==open)return;
@@ -120,9 +134,12 @@ export function MapsTab({ projectId, request, list, currentDigest, onBack }: { p
     const tick=requestAnimationFrame(()=>{if(el)el.scrollTop=top;restore.current=null;});
     return ()=>cancelAnimationFrame(tick);
   },[current,open,reading]);
+  if (latest && list.loading) return <p className="sa-empty-line" role="status">正在读取最新泳道图…</p>;
+  if (section.map && !target && !list.error) return <p className="sa-empty-line" role="status">正在查找这张泳道图…</p>;
   if (open) return <section className="sa-map-view" aria-label="泳道图">
-    <div className="sa-map-view-bar"><button type="button" onClick={() => { setOpenState(null); setReading(false); restore.current=null; onBack?.(); }}>← 返回泳道图列表</button>
-      {current && 'map' in current && <button ref={readButton} type="button" onClick={() => setReading(true)} title="整屏只看泳道图 · Esc 退出"><BookOpen size={15}/>阅读模式</button>}
+    <div className="sa-map-view-bar"><button type="button" onClick={() => { restore.current=null; visit(); }}>← 返回泳道图列表</button>
+      {latest && <span className="sa-map-on">最新</span>}
+      {current && 'map' in current && <button ref={readButton} type="button" onClick={() => visit(open, true)} title="整屏只看泳道图 · Esc 退出"><BookOpen size={15}/>阅读模式</button>}
       {current && 'map' in current && <span className="sa-map-on">画在 {boundLabel(current.renderData.binding.target)}<Sameness text={sameness(current.map.binding.target)}/></span>}</div>
     {!current ? <p className="ca-muted">正在读取这张图…</p> : 'error' in current ? <p className="ca-alert" role="alert">这张图没有读到：{current.error}　<button type="button" onClick={() => load(open, true)}>重试</button></p> : <>
       <IssueList issues={current.issues} title={current.issues.length ? `上传时的 ${current.issues.length} 条提醒` : undefined}/>
@@ -137,7 +154,7 @@ export function MapsTab({ projectId, request, list, currentDigest, onBack }: { p
       <b>这一集还没有泳道图。</b>泳道图由 agent 读剧本后画好传上来，这里只看不改。
     </p> : <ul className="sa-map-cards">{maps.map(m => {
       const d = details[keyOf(m.id)], detail = d && 'map' in d ? d : undefined;
-      return <li key={m.id}><button type="button" className="sa-map-card" data-map-id={m.id} onClick={() => openMap(m.id)} aria-label={'打开泳道图：' + (m.title || '未命名')}>
+      return <li key={m.id}><button type="button" className="sa-map-card" data-map-id={m.id} onClick={() => visit(m.id)} aria-label={'打开泳道图：' + (m.title || '未命名')}>
         <span className="sa-map-kind">{kindText(m, detail)}</span>
         <strong>{m.title || '未命名泳道图'}</strong>
         <small className="sa-map-on">画在 {detail ? boundLabel(detail.renderData.binding.target) : '…'}<Sameness text={sameness(m.binding.target)}/></small>

@@ -41,8 +41,8 @@ export function ProjectScript({projectId,visible,request,onDirtyChange,names=[],
  const current=entry(projectId),unsaved=dirty(current);
  useFeedbackToast(current.error,{source:'项目剧本',active:visible});
  useEffect(()=>{alive.current=true;const before=(e:BeforeUnloadEvent)=>{if([...cache.current.values()].some(dirty)){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',before);return()=>{alive.current=false;window.removeEventListener('beforeunload',before);};},[]);
- useEffect(()=>{onDirtyChange(unsaved);},[projectId,unsaved,onDirtyChange]);
- useEffect(()=>()=>onDirtyChange(false),[onDirtyChange]);
+ React.useLayoutEffect(()=>{onDirtyChange(unsaved);},[projectId,unsaved,onDirtyChange]);
+ React.useLayoutEffect(()=>()=>onDirtyChange(false),[onDirtyChange]);
  async function read(replace=false){
   const id=projectId,e=entry(id);if(e.reading||e.saving||!cache.current.has(id))return;
   if(replace&&dirty(e)&&!window.confirm('载入已保存剧本会替换当前输入，确定继续吗？'))return;

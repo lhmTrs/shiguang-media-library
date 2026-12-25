@@ -159,6 +159,12 @@ try {
     await api(P + '/maps', { binding: { target: { kind: 'snapshot', id: snap2.id } }, graph: single, requestId: rid() });
     await api(P + '/maps', { binding: { before: { kind: 'snapshot', id: snap1.id }, target: { kind: 'snapshot', id: snap2.id } }, graph: diff, requestId: rid() });
     await tab('泳道图').click();
+    const latest = (await api(P + '/maps?limit=1')).items[0];
+    await expect(area().locator('.sa-map-view-bar')).toContainText('最新');
+    await expect(area().locator('.sm-title')).toHaveText(latest.title);
+    await page.reload();
+    await expect(area().locator('.sm-title')).toHaveText(latest.title);
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     const cards = area().getByRole('button', { name: /^打开泳道图：/ });
     await expect(cards).toHaveCount(2);
     await expect(cards.filter({ hasText: '合成样例 · 单版' })).toContainText('AI 补了 1 处');
@@ -196,6 +202,7 @@ try {
     await page.getByRole('alertdialog', { name: '删除甲方资料' }).getByRole('button', { name: '删除' }).click();
     await expect(mats).toContainText('已删除「合成文学稿.txt」');
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await area().getByRole('button', { name: /^打开泳道图：/ }).filter({ hasText: '合成样例 · 单版' }).click();
     await area().getByRole('button', { name: '甲：倒地' }).click();
     await expect(area().getByRole('dialog', { name: '原文' })).toContainText('原件已删除，以下为存档摘录');
@@ -216,6 +223,7 @@ try {
     await page.route(detailUrl, hold);
     const listRefresh = page.waitForResponse(r => new URL(r.url()).pathname === `/api${P}/maps` && r.request().method() === 'GET');
     await tab('泳道图').click();               // 挂上列表就预取详情（被拦住），同时点标签又刷新一次列表
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await listRefresh; await expect.poll(() => held).toBe(1);
     await page.waitForTimeout(300);           // 让新列表数组生效，旧的预取 effect 被清理
     release();
@@ -233,6 +241,7 @@ try {
     const details = []; page.on('request', r => { if (/\/maps\/[^/?]+$/.test(new URL(r.url()).pathname) && r.method() === 'GET') details.push(new URL(r.url()).pathname); });
     await page.reload(); await expect(area()).toBeVisible();
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     const cards = area().getByRole('button', { name: /^打开泳道图：/ });
     await expect(cards).toHaveCount(32);
     const last = cards.nth(31); await expect(last).toContainText('合成样例 · 单版'); // 最早的那张排在第 32
@@ -286,6 +295,7 @@ try {
   await check('真接口回归（PR155 独验 P2-1）：宽屏打开最右边的卡片，开着把窗口缩到 390×844，卡片跟着挪回窗口里', async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload(); await expect(area()).toBeVisible(); await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await area().getByRole('button', { name: /^打开泳道图：合成批量图 30$/ }).click();
     await area().getByRole('button', { name: '阅读模式' }).click();
     const reader = page.getByRole('dialog', { name: '泳道图阅读模式' });
@@ -310,6 +320,7 @@ try {
     await api(P + '/maps', { binding: { target: { kind: 'snapshot', id: snap.id } }, graph, requestId: rid() });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload(); await expect(area()).toBeVisible(); await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     // 刚冻结、当前稿没再改过：「和当前稿相同」（真摘要比对）
     await expect(area().getByRole('button', { name: '打开泳道图：合成长引文图' })).toContainText(/画在 草稿快照 \d\d-\d\d \d\d:\d\d · 和当前稿相同/);
     await area().getByRole('button', { name: '打开泳道图：合成长引文图' }).click();
@@ -345,6 +356,7 @@ try {
     await expect(area().getByRole('document', { name: '剧本正文（只读）' })).toContainText('小周没拉住老李。');
     await area().getByRole('button', { name: '回到当前稿' }).click();
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await expect(tab('泳道图')).toContainText(String(totalMaps));
     const cards = area().getByRole('button', { name: /^打开泳道图：/ });
     await expect(cards).toHaveCount(100);
@@ -360,6 +372,7 @@ try {
 
   await check('真接口回归（PR156 独验 P2-3）：翻页途中有新图入库，列表不重复、不漏，新图看得见；再刷新也没有残留', async () => {
     await page.reload(); await expect(area()).toBeVisible(); await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     const cards = area().locator('[data-map-id]'), unique = async () => { const ids = await cards.evaluateAll(els => els.map(e => e.dataset.mapId)); return { n: ids.length, distinct: new Set(ids).size }; };
     await area().getByRole('button', { name: /^再显示后面的/ }).click();
     const before = (await api(P + '/maps?limit=1')).total;
@@ -377,6 +390,7 @@ try {
     };
     await page.route(firstPage, hold);
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await expect.poll(() => done).toBe(true);
     await expect(cards).toHaveCount(before + 1);
     assert.deepEqual(await unique(), { n: before + 1, distinct: before + 1 }, '卡片 id 都不重复');
@@ -384,6 +398,7 @@ try {
     await expect(tab('泳道图')).toContainText(String(before + 1));
     await page.unroute(firstPage, hold);
     await tab('泳道图').click();
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
     await expect(cards).toHaveCount(before + 1);
     assert.deepEqual(await unique(), { n: before + 1, distinct: before + 1 }, '再刷新也没有残留的重复卡片');
   });

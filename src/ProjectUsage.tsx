@@ -1,3 +1,4 @@
+import {useSectionRoute} from './section-route';
 import {offset, pageNo, recovered, takePosition, useCapture} from './reload-position';
 import {useFeedbackToast} from './global-feedback';
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -52,7 +53,7 @@ export function ProjectUsage({ project, request, revision, changed, play, playin
   // Host keys the ledger by project ID. Only the first load may use its page.
   const [resume] = useState(()=>requestedTab ? {} : recovered('usage',activeId));
   const listRef = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<"candidate" | "used">(resume.tab==='used'?'used':'candidate'), [q, setQ] = useState(""), [search, setSearch] = useState("");
+  const [tab, showTab] = useState<"candidate" | "used">(resume.tab==='used'?'used':'candidate'), [q, setQ] = useState(""), [search, setSearch] = useState("");
   const [items, setItems] = useState<Item[]>([]), [total, setTotal] = useState(0), [pages, setPages] = useState(0), [page, setPage] = useState(pageNo(resume.page));
   const [kind, setKind] = useState(mediaTypes.find(t=>t.kind===resume.kind)?.kind || ''), [kinds, setKinds] = useState(emptyKinds), [preview, setPreview] = useState<Asset | null>(null);
   const [checked, setChecked] = useState<string[]>([]), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState("");
@@ -60,6 +61,11 @@ export function ProjectUsage({ project, request, revision, changed, play, playin
   useFeedbackToast(error, {source: '项目管理'});
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useEffect(() => { if (requestedTab) setTab(requestedTab.tab); }, [requestedTab?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const address = useSectionRoute('projectUsage', true, activeId, ({tab}) => showTab(tab));
+  function setTab(next: 'candidate' | 'used') {
+    showTab(next);
+    address({tab: next});
+  }
   const previewContext = [activeId, tab, search, kind, page, revision].join(':');
   const previewScope = useRef('');
   const openPreview = (asset: Asset, unavailable = false) => {

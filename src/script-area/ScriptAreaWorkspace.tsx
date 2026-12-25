@@ -1,3 +1,4 @@
+import {useSectionRoute, type Section} from '../section-route';
 import {offset, takePosition, textId, useCapture} from '../reload-position';
 // 侧栏「剧本」：一集（或单独项目）的剧本区。头部、版本条、三个标签（剧本｜泳道图 N｜甲方资料 N）、定稿对话框。
 // 选剧和集走顶栏（和「项目资产」一样），这里只读宿主给的当前项目。
@@ -134,11 +135,30 @@ function Workspace({ active, projectId, projects, series, request, registerProje
   const seriesHit = tree.byProject.get(projectId) ?? null;
   const name = project ? displayPath(tree, projectId, project.name) : '';
 
-  const [tab, setTab] = useState<Tab>('script');
+  const [tab, showTab] = useState<Tab>('script');
+  const [map, setMap] = useState<Section<'projectScripts'>>({tab:'script'});
+  const address = useSectionRoute('projectScripts', active && !!projectId, projectId, section => {
+    showTab(section.tab);
+    setMap(section);
+  });
+  function setTab(next: Tab) {
+    showTab(next);
+    setMap({tab: next});
+    address({tab: next});
+  }
+  const visitMap = useCallback((id?: string, read = false, replace = false) => {
+    const section = {tab:'maps' as const, map:id, list:!id, read};
+    setMap(section);
+    address(section, replace);
+  }, [address]);
   const [viewing, setViewing] = useState<Viewing>({ kind: 'draft' });
   const [draft, setDraft] = useState<Draft | null>(null), [draftError, setDraftError] = useState('');
   const [versions, setVersions] = useState<{ projectId: string; items: VersionSummary[]; error: string } | null>(null);
-  const [dirty, setDirty] = useState(false), dirtyRef = useRef(false); dirtyRef.current = dirty;
+  const [dirty, setDirty] = useState(false), dirtyRef = useRef(false);
+  const trackDirty = useCallback((value: boolean) => {
+    dirtyRef.current = value;
+    setDirty(value);
+  }, []);
   const [finalizing, setFinalizing] = useState(false), [notice, setNotice] = useState('');
   const [reloadMaps, setReloadMaps] = useState(0), [reloadMaterials, setReloadMaterials] = useState(0), [reloadVersions, setReloadVersions] = useState(0);
   const names = useNames(request, projectId, active);
@@ -148,7 +168,6 @@ function Workspace({ active, projectId, projects, series, request, registerProje
   useCapture('scripts',active && !!projectId,()=>({tab,kind:viewing.kind,id:viewing.kind==='draft'?'':viewing.id}),projectId);
   useLayoutEffect(() => {
     const pos=takePosition('scripts',projectId);
-    if(pos.tab==='maps'||pos.tab==='materials')setTab(pos.tab);
     setViewing((pos.kind==='version'||pos.kind==='legacy')&&textId(pos.id)
       ? {kind:pos.kind,id:textId(pos.id)} : {kind:'draft'});
     setNotice('');setFinalizing(false);
@@ -226,11 +245,11 @@ function Workspace({ active, projectId, projects, series, request, registerProje
     </div>
     <div className="sa-body">
       <div className="ca-script-host" hidden={tab !== 'script' || viewing.kind !== 'draft'}>
-        <ProjectScript projectId={projectId} visible={active && tab === 'script' && viewing.kind === 'draft'} request={request} onDirtyChange={setDirty} names={names.names} namesStatus={names.status}
+        <ProjectScript projectId={projectId} visible={active && tab === 'script' && viewing.kind === 'draft'} request={request} onDirtyChange={trackDirty} names={names.names} namesStatus={names.status}
           draft={{ onSaved: () => readDraft() }}/>
       </div>
       {tab === 'script' && viewed && <ReadOnlyScript request={request} projectId={projectId} version={viewed} names={names}/>}
-      {tab === 'maps' && <MapsTab key={projectId} projectId={projectId} request={request} list={maps} currentDigest={currentDigest}/>}
+      {tab === 'maps' && <MapsTab key={projectId} projectId={projectId} request={request} list={maps} section={map} visit={visitMap} currentDigest={currentDigest}/>}
       {tab === 'materials' && <MaterialsTab projectId={projectId} seriesId={seriesHit?.node.series.id ?? null} seriesName={seriesHit?.node.series.name ?? ''} request={request} list={materials} onChanged={() => setReloadMaterials(n => n + 1)}/>}
     </div>
     {finalizing && <FinalizeDialog projectId={projectId} nextNo={nextNo} request={request} onClose={() => setFinalizing(false)} onDone={v => {

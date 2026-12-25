@@ -124,6 +124,14 @@ try{
   await app.getByLabel('主题',{exact:true}).fill('标签页验收主题');await expect(topCopy).toBeEnabled();const box=await topCopy.boundingBox();assert.ok(box&&box.y+box.height<=900,'header copy button is on the first screen');
   await topCopy.click();await bottomCopy.click();const copied=await page.evaluate(()=>window.__copied);assert.equal(copied.length,2);assert.equal(copied[0],copied[1]);assert.ok(copied[0].includes('主题：标签页验收主题'));assert.equal(copied[0],await app.getByLabel('完整提示词内容').textContent());
   // 切到「用 Codex 生成」再切回：填写内容保留，键盘左右键可切换
+  const otherTab=await browser.newPage();
+  await otherTab.addInitScript(()=>localStorage.setItem('shiguang.browserMemory.v1',JSON.stringify({location:false})));
+  await otherTab.goto(page.url());
+  await otherTab.locator('#prompt-tab-codex').click();
+  await expect(otherTab).toHaveURL(/prompt-templates\?tab=codex$/);
+  await otherTab.reload();
+  await expect(otherTab.locator('#prompt-tab-codex')).toHaveAttribute('aria-selected','true');
+  await otherTab.close();
   await codexTab.click();await expect(codexTab).toHaveAttribute('aria-selected','true');await expect(chat).toBeVisible();await expect(app.locator('#prompt-panel-fill')).toBeHidden();await expect(topCopy).toBeHidden();await page.screenshot({path:path.join(evidence,'prompt-tab-codex.png')});
   await codexTab.press('ArrowLeft');await expect(fillTab).toBeFocused();await expect(fillTab).toHaveAttribute('aria-selected','true');await expect(app.getByLabel('主题',{exact:true})).toHaveValue('标签页验收主题');await fillTab.press('End');await expect(codexTab).toBeFocused();await codexTab.press('Home');await expect(fillTab).toHaveAttribute('aria-selected','true');
   // 操作按钮只剩「编辑模板」+「更多」；更多菜单顺序固定，删除在最后且为红色
