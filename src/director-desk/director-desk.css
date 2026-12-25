@@ -11,7 +11,7 @@
 .dd-desk *, .dd-desk *::before, .dd-desk *::after { box-sizing: border-box; }
 .dd-desk.is-dragging-split { user-select: none; cursor: col-resize; }
 .dd-desk h2, .dd-desk h3, .dd-desk h4, .dd-desk p { margin: 0; overflow-wrap: anywhere; word-break: break-word; }
-.dd-desk h2 { font-size: 17px; line-height: 1.4; }
+.dd-desk h2 { font-size: 18px; line-height: 1.4; }
 .dd-desk h3 { font-size: 14px; }
 .dd-desk h4 { font-size: 13px; }
 .dd-desk button, .dd-desk select, .dd-desk input { font: inherit; color: inherit; }
@@ -109,8 +109,8 @@
 
 .dd-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 14px; flex: none; min-width: 0; }
 .dd-readout { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.dd-readout .dd-timecode { font-size: 15px; font-weight: 600; }
-.dd-readout .dd-frame { font-size: 15px; font-weight: 600; color: var(--green); }
+.dd-readout .dd-timecode { font-size: 16px; font-weight: 600; }
+.dd-readout .dd-frame { font-size: 16px; font-weight: 600; color: var(--green); }
 .dd-readout .dd-frame small { color: var(--muted); font-weight: 400; font-size: 12px; }
 .dd-group { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
 .dd-group button { padding: 5px 7px; font-size: 12px; }
@@ -274,7 +274,7 @@ p.dd-pending { align-items: center; padding: 7px 10px; }
 .dd-shared pre { margin-top: 8px; }
 
 /* 提示词语义高亮与可点参考图徽章 */
-.dd-prompt-pre { font-size: 13.5px; line-height: 1.85; color: var(--c-24292c); }
+.dd-prompt-pre { font-size: 14px; line-height: 1.85; color: var(--c-24292c); }
 .dd-hl-dialogue {
   padding: 1px 3px; border-radius: 4px;
   background: color-mix(in srgb, var(--dd-warn) 14%, transparent);
@@ -347,7 +347,7 @@ p.dd-pending { align-items: center; padding: 7px 10px; }
 .dd-ref-hover-meta { padding: 8px 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .dd-ref-hover-meta strong { font-size: 12px; color: var(--c-24292c); }
 .dd-ref-hover-meta span { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.dd-ref-hover-meta small { font-size: 10px; color: var(--muted); }
+.dd-ref-hover-meta small { font-size: 11px; color: var(--muted); }
 
 /* 类 Updream 非阻塞浮窗看图器（位于 <dialog> Top Layer，无遮罩，边播边看） */
 .dd-floater {
@@ -403,13 +403,13 @@ p.dd-pending { align-items: center; padding: 7px 10px; }
 }
 .dd-desk .dd-floater-thumb {
   flex: 0 0 auto; width: 58px; padding: 3px; border-radius: 6px;
-  display: grid; justify-items: center; gap: 2px; font-size: 10px;
+  display: grid; justify-items: center; gap: 2px; font-size: 11px;
 }
 .dd-desk .dd-floater-thumb[aria-current=true] { border-color: var(--green); background: var(--soft); color: var(--green); }
 .dd-floater-thumb img { width: 50px; height: 32px; object-fit: cover; border-radius: 3px; display: block; }
 .dd-floater-thumb > span {
   width: 50px; height: 32px; display: flex; align-items: center; justify-content: center;
-  border-radius: 3px; background: var(--c-f7f9fa); color: var(--muted); font-size: 10px;
+  border-radius: 3px; background: var(--c-f7f9fa); color: var(--muted); font-size: 11px;
 }
 
 /* 镜条：按实际片段联动 */
