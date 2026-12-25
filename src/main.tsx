@@ -763,7 +763,7 @@ function App() {
   const [projectLocation, setProjectLocation] = useState(emptyProjectLocation);
   const pendingProjectVisit = useRef("");
   useTabReload(projectLibraryId,view,activeProject,memory.location,projectsKnown);
-  const pendingBrowse = useRef<{ key?: string; position: ReturnType<typeof recovered> } | null>(null);
+  const pendingBrowse = useRef<{ key?: string; rows?: Asset[]; position: ReturnType<typeof recovered> } | null>(null);
   const [projectMembers, setProjectMembers] = useState<{ asset_id: string; status: string }[]>([]);
   const [projectUsageCounts,setProjectUsageCounts] = useState<Record<string,number>>({});
   useEffect(()=>{let live=true;if(ready)void api<{asset_id:string;n:number}[]>("/projects/usage-counts").then(rows=>{if(live)setProjectUsageCounts(Object.fromEntries(rows.map(row=>[row.asset_id,Number(row.n)])));}).catch(()=>{});return()=>{live=false;};},[ready,projectRevision]);
@@ -1276,6 +1276,18 @@ function App() {
       pending.key = restoreKey;
     }
   }, [ready, memory.location, restoreKey]);
+  // Scroll only after React has committed this response's rows. A frame callback
+  // can otherwise run while the previous empty list is still mounted.
+  React.useLayoutEffect(() => {
+    const pending = pendingBrowse.current;
+    if (!pending || pending.rows !== assets || pending.key !== restoreKey) return;
+    pendingBrowse.current = null;
+    const {position} = pending;
+    window.scrollTo(0,offset(position.scroll));
+    document.querySelector('main')?.scrollTo(0,offset(position.main));
+    document.querySelector('.results')?.scrollTo(offset(position.x),offset(position.y));
+    resultsBodyRef.current?.scrollTo(offset(position.left),offset(position.top));
+  }, [assets, restoreKey]);
   const previewContext = view + ':' + activeProject + ':' + browseKey.current;
   const mediaVideo = useRef<HTMLVideoElement>(null);
   const previewAsset = mediaPreview?.scope === previewContext ? mediaPreview.asset : null;
@@ -1404,23 +1416,17 @@ function App() {
     setTotal(data.total);
     setPages(data.pages);
     setPage(data.page);
-    const position=pendingBrowse.current?.position;
-    if(position){
-      pendingBrowse.current=null;
-      if(position.page===data.page){
+    const pending = pendingBrowse.current;
+    if (pending) {
+      const {position} = pending;
+      if (position.page === data.page && pending.key === restoreKey) {
+        pending.rows = data.items;
         const item=data.items.find(a=>a.id===position.item);
         if(item)setSelected(item);
         const preview=data.items.find(a=>a.id===position.preview);
         if(preview && ['photo','video'].includes(preview.kind))
           setMediaPreview({asset:preview,scope:previewContext,resumeTime:offset(position.time)});
-        requestAnimationFrame(()=>{
-          if(seq!==requestSeq.current)return;
-          window.scrollTo(0,offset(position.scroll));
-          document.querySelector('main')?.scrollTo(0,offset(position.main));
-          document.querySelector('.results')?.scrollTo(offset(position.x),offset(position.y));
-          resultsBodyRef.current?.scrollTo(offset(position.left),offset(position.top));
-        });
-      }
+      } else pendingBrowse.current = null;
     }
     setListError('');
     } catch(e) {
