@@ -1,3 +1,4 @@
+import {offset, pageNo, recovered, takePosition, useCapture} from '../reload-position';
 import {useFeedbackToast} from '../global-feedback';
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Save, Globe2, Archive, Copy, ImagePlus, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, X, Search, FolderKanban, FolderOpen, MoreHorizontal, Undo2, Maximize2, History, Star, Users, ScanFace, Radar, SlidersHorizontal, ZoomIn, Layers } from 'lucide-react';
@@ -1229,6 +1230,56 @@ export function AssetLibrary({ focusProject, openSeasonSettings: seasonFocus, ac
   // ⌘A / ⌘C belong to the character list itself (as on the video page): they only act while focus is inside the gallery,
   // never from the toolbar, the detail panel, a menu or a dialog, and not while typing or with text selected.
   const galleryRef = useRef<HTMLElement>(null);
+  useCapture('gallery',active && !!scope && !q && !scriptView,()=>({
+    scope,scopeBase,seriesView,kind,archived,missingOnly,page,
+    item:dirty?'':draft?.id,look:lookId,top:galleryRef.current?.querySelector('.ca-cards')?.scrollTop,
+    detail:detailScroll.current?.scrollTop,
+  }),activeProject);
+  const pendingDetail=useRef<ReturnType<typeof recovered>|null>(null);
+  useEffect(()=>{
+    if(!active || !scopesKnown || !activeProject)return;
+    const pos=recovered('gallery',activeProject);
+    if(!pos.scope)return;
+    if(q || dirty || busy || modal || draft || focusProject?.id || seasonFocus ||
+       (pos.scope!==activeProject && pos.scope!==publicId)){
+      takePosition('gallery',activeProject);
+      return;
+    }
+    if(scope!==pos.scope){
+      if(pos.scope===publicId)applyScope(publicId);
+      return;
+    }
+    if(pos.seriesView===true && !seriesView){
+      if(assetCtx?.project.id===activeProject && assetCtx.series)showSeries(true);
+      return;
+    }
+    if(pos.scopeBase!==scopeBase)return;
+    if(pos.kind!=='character' && pos.kind!=='scene' && pos.kind!=='prop')return;
+    if(pos.kind!==kind || archived!==pos.archived || page!==pageNo(pos.page)){
+      setKind(pos.kind); setArchived(pos.archived===true); setPage(pageNo(pos.page));
+      return;
+    }
+    if(listLoading || listOk?.key!==listKey)return;
+    takePosition('gallery',activeProject);
+    if(page>Math.max(1,Math.ceil(total/40))){setPage(Math.max(1,Math.ceil(total/40)));return;}
+    setMissingOnly(pos.missingOnly===true);
+    const cards=galleryRef.current?.querySelector('.ca-cards');
+    if(cards)cards.scrollTop=offset(pos.top);
+    const found=rows.find(a=>a.id===pos.item);
+    if(found){
+      pendingDetail.current=pos;
+      void openAsset(found.id);
+    }
+  },[active,activeProject,scopesKnown,scope,publicId,assetCtx,seriesView,scopeBase,kind,archived,page,listLoading,listKey,listOk,rows,q,dirty,busy,modal,draft,focusProject,seasonFocus,total]);
+  useEffect(()=>{
+    const pos=pendingDetail.current;
+    if(!pos || !draft)return;
+    pendingDetail.current=null;
+    if(draft.id!==pos.item || scope!==pos.scope || scopeBase!==pos.scopeBase)return;
+    const look=draft.looks.find(l=>l.id===pos.look);
+    if(look)setLookId(look.id);
+    if(detailScroll.current)detailScroll.current.scrollTop=offset(pos.detail);
+  },[draft,scope,scopeBase]);
   const focusGallery = () => galleryRef.current?.focus({ preventScroll: true });
   const pickKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   pickKeys.current = e => {

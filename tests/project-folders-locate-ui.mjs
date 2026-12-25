@@ -67,6 +67,8 @@ try {
   await check('在项目页里手动进别的剧：不会被拉回当前项目那一层', async () => {
     await pf().getByRole('button', { name: '打开剧 另一部' }).click(); await expect(title()).toHaveText('另一部');
     await page.waitForTimeout(1200); await expect(title()).toHaveText('另一部');
+    await page.reload();
+    await expect(title()).toHaveText('另一部');
   });
 
   await check('离开再回来：又回到当前项目那一层', async () => {

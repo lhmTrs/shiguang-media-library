@@ -1,3 +1,4 @@
+import {offset, takePosition, useCapture} from '../reload-position';
 import './project-folders.css';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, FileUp, Folder, FolderKanban, MoreHorizontal, Plus, X } from "lucide-react";
@@ -112,6 +113,7 @@ export function ProjectFolders({ projects, series, seriesChanged, activeId, sele
   }, [loc, node, seasonContainer]); // eslint-disable-line react-hooks/exhaustive-deps
   // 项目页跟着顶栏走（方案 A）：进入项目页、或顶栏换了当前项目时，打开当前项目所在的那一层（季 / 剧 / 最外层），
   // 并高亮、滚到它的卡片。在页里手动换目录不会被拉回；在当前层里点卡片换当前项目不跳也不闪；把当前集拖到别处也不跟。
+  useCapture('directory', !!locKey && !!activeId, () => ({location: JSON.stringify(loc), top:document.querySelector('.pf-body')?.scrollTop,scroll:window.scrollY}), activeId);
   const locatedFor = useRef('');
   // 本页里点卡片 / 新建集换的当前项目：卡片就在眼前，不跳不闪。顶栏或别处换的：同层也要闪一下并滚到它（可能在屏外）
   const selfSelect = useRef('');
@@ -123,6 +125,12 @@ export function ProjectFolders({ projects, series, seriesChanged, activeId, sele
     const sNode = p.series_id ? tree.series.find(n => n.series.id === p.series_id) : undefined;
     if (p.series_id && !sNode) return; // 剧的数据还没到
     const entry = !locatedFor.current; locatedFor.current = activeId;
+    const saved = entry ? takePosition('directory',activeId) : {};
+    if (saved.location === JSON.stringify(loc)) {
+      document.querySelector('.pf-body')?.scrollTo(0,offset(saved.top));
+      window.scrollTo(0,offset(saved.scroll));
+      return;
+    }
     const target: Loc = !sNode ? { level: 'root' }
       : p.season_id && sNode.seasons.some(c => c.season?.id === p.season_id) ? { level: 'season', seriesId: sNode.series.id, seasonId: p.season_id }
       : { level: 'series', seriesId: sNode.series.id };

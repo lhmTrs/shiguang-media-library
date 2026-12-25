@@ -58,6 +58,16 @@ try {
     assert.equal(lisi.owner.type, 'series'); assert.equal(lisi.asset.looks.filter(l => !l.archived_at).length, 2); assert.equal(lisi.asset.base_info, '全剧的李四');
   });
 
+  await check('刷新回到全剧人物详情和原造型', async () => {
+    const selected=work().locator('.ca-look-list [aria-pressed=true]');
+    await expect(selected).toHaveCount(1);
+    const look=await selected.textContent();
+    await page.reload();
+    await expect(work().locator('.ca-series-note')).toBeVisible();
+    await expect(work().locator('.ca-name-input')).toHaveValue('李四');
+    await expect(selected).toHaveText(look);
+  });
+
   // 合成 1×1 PNG（每次内容不同，避免查重弹窗）
   const png = n => { const b = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'); return Buffer.concat([b, Buffer.from('synthetic-' + n)]); };
   const fileInput = () => work().locator('input[type=file][aria-label="选择一张参考图片"]');

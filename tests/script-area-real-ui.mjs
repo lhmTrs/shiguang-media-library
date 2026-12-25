@@ -67,6 +67,8 @@ try {
     await expect(historyButton()).toBeVisible();
     await openHistory(/^V1/);
     await expect(area().getByLabel('当前看的是')).toContainText(/^正在看 V1（只读） · /);
+    await page.reload();
+    await expect(area().getByLabel('当前看的是')).toContainText(/^正在看 V1（只读） · /);
     await expect(area().getByRole('button', { name: '定稿', exact: true })).toHaveCount(0);
     await expect(area().getByRole('document', { name: '剧本正文（只读）' })).toContainText('小周没拉住老李。');
     await area().getByRole('button', { name: '回到当前稿' }).click();
@@ -177,6 +179,9 @@ try {
     await area().getByRole('button', { name: '阅读模式' }).click();
     const reader = page.getByRole('dialog', { name: '泳道图阅读模式' });
     await expect(reader.getByRole('button', { name: '退出阅读' })).toBeFocused();
+    await page.reload();
+    await expect(reader).toBeVisible();
+    await expect(tab('泳道图')).toHaveAttribute('aria-selected','true');
     await expect(reader.locator('.sa-reading-bar')).toContainText('依据：合成剧本');
     const sc = await reader.locator('.sa-reading-body').evaluate(el => el.scrollWidth <= el.clientWidth); assert.ok(sc, '阅读模式不横向滚动');
     await reader.getByRole('button', { name: '小周：没拉住老李' }).click();
@@ -196,6 +201,10 @@ try {
     await expect(area().getByRole('dialog', { name: '原文' })).toContainText('原件已删除，以下为存档摘录');
     await expect(area().getByRole('dialog', { name: '原文' })).toContainText('甲倒地。');
     await shot('map-deleted-source');
+    await page.keyboard.press('Escape');
+    await area().getByRole('button', {name:'← 返回泳道图列表'}).click();
+    // 下一项要在首次挂载列表前拦住详情请求，明确离开地图页。
+    await tab('剧本').click();
   });
 
   await check('真接口回归（PR154 独验 P2-1）：图详情请求还没回来时列表刷新了，回包照样用上，点开不会卡在「正在读取」', async () => {
@@ -342,6 +351,8 @@ try {
     await area().getByRole('button', { name: `再显示后面的 ${totalMaps - 100} 张` }).click();
     await expect(cards).toHaveCount(totalMaps);
     await cards.last().click(); // 最早那张：「合成样例 · 单版」
+    await expect(area().locator('.sm-sheet svg')).toBeVisible();
+    await page.reload();
     await expect(area().locator('.sm-sheet .sm-title')).toHaveText('合成样例 · 单版');
     await expect(area().locator('.sm-sheet svg')).toBeVisible();
     await area().getByRole('button', { name: '← 返回泳道图列表' }).click();

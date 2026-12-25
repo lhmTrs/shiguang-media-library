@@ -1,3 +1,4 @@
+import {offset, takePosition, useCapture} from '../reload-position';
 import React,{useEffect,useRef,useState} from 'react';
 import {useFeedbackToast} from '../global-feedback';
 import type {PromptRequest} from '../PromptTemplateWorkspace';
@@ -63,6 +64,14 @@ export function ProjectScript({projectId,visible,request,onDirtyChange,names=[],
   finally{e.saving=false;update();}
  }
  const mode=unsaved||!current.loaded?'edit':view??(current.content.trim()?'read':'edit');
+ useCapture('script-text',visible && current.loaded,()=>({mode,top:(reader.current??editor.current)?.scrollTop}),projectId);
+ React.useLayoutEffect(()=>{
+   if(!visible||!current.loaded||unsaved)return;
+   const pos=takePosition('script-text',projectId);
+   if(pos.mode!=='read'&&pos.mode!=='edit')return;
+   setView(pos.mode);
+   requestAnimationFrame(()=>{const el=reader.current??editor.current;if(el)el.scrollTop=offset(pos.top);});
+ },[visible,projectId,current.loaded,unsaved]);
  const outline=scriptOutline(current.content);
  function jumpTo(offset:number,line:number){
   if(mode==='read'){const host=reader.current;if(!host)return;let target:HTMLElement|null=null;host.querySelectorAll<HTMLElement>('[data-line]').forEach(el=>{if(Number(el.dataset.line)<=line)target=el;});if(target){const t=target as HTMLElement;host.scrollTop=Math.max(0,t.offsetTop-host.offsetTop-8);}return;}
