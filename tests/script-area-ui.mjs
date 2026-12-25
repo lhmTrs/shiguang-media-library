@@ -94,7 +94,7 @@ try {
     assert.ok(iA >= 0 && iS === iA + 1, '「剧本」紧跟「项目资产」：' + JSON.stringify(navItems));
     await selectProjectInBar(page, ep.id);
     await page.locator('.sidebar').getByRole('button', { name: '剧本', exact: true }).click();
-    await expect(page).toHaveURL(/#\/project-scripts$/);
+    await expect(page).toHaveURL(/#\/p\/[^/]+\/project-scripts$/);
     await expect(area()).toBeVisible();
     await expect(area().getByRole('heading', { level: 1 })).toContainText('合成剧');
     await expect(area().getByLabel('当前看的是')).toContainText('当前稿');
@@ -420,7 +420,7 @@ try {
     await page.locator('.sidebar').getByRole('button', { name: /^项目资产/ }).click();
     const work = page.getByRole('region', { name: '项目资产库' });
     await work.getByRole('tab', { name: '剧本', exact: true }).click();
-    await expect(page).toHaveURL(/#\/project-scripts$/);
+    await expect(page).toHaveURL(/#\/p\/[^/]+\/project-scripts$/);
     await expect(area()).toBeVisible();
     await expect(area().getByRole('heading', { level: 1 })).toContainText('合成剧');
     await expect(page.getByRole('region', { name: '项目剧本' }).first()).toBeVisible();

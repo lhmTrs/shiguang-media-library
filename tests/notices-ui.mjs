@@ -123,7 +123,7 @@ test('待处理：顶栏 N、四组抽屉、重做先确认花费、稍后不计
   // 链接：跳到项目音乐，抽屉关上
   await info.getByRole('button', {name: '看这首歌'}).click();
   await drawer.waitFor({state: 'detached'});
-  await page.waitForFunction(() => location.hash === '#/project-music');
+  await page.waitForFunction(id => location.hash === '#/p/' + encodeURIComponent(id) + '/project-music', seed.projectId);
   await page.locator('section.sg-music').getByRole('heading', {name: '合成歌曲'}).waitFor();
 
   // 已读：只是告知的卡结束

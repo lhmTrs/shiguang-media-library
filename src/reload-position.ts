@@ -2,7 +2,7 @@
 // "recent project" behaviour. Only explicitly registered browsing fields and
 // offsets are recorded; never serialize a component, draft or operation.
 import {useLayoutEffect} from 'react';
-import {readMemory, viewHash} from './browser-preferences';
+import {readMemory, libraryRoute} from './browser-preferences';
 
 const key = 'shiguang.reload-position.v1';
 type Fields = Record<string, unknown>;
@@ -25,7 +25,9 @@ export function loadReload(library:string,view:string) {
     if(!raw || raw.length>65536 || !readMemory().location ||
         (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type!=='reload')return '';
     const data=fields(JSON.parse(raw));
-    if(data.library!==library || data.view!==view || location.hash!==viewHash(view))return '';
+    const route=libraryRoute(location.hash);
+    if(data.library!==library || data.view!==view || route?.view!==view ||
+       (route.project!==null && route.project!==data.project))return '';
     initialProject=textId(data.project);
     pending=fields(data.parts);
     return initialProject;
@@ -50,7 +52,7 @@ export function useTabReload(library:string,view:string,project:string,remember:
         // A second reload while /session is still pending must not erase the first one.
         if(!library)return;
         sessionStorage.removeItem(key);
-        if(!remember||!readMemory().location||location.hash!==viewHash(view))return;
+        if(!remember||!readMemory().location||libraryRoute(location.hash)?.view!==view)return;
         const parts:Fields=initialProject===project ? {...pending} : {};
         for(const [name,reader] of readers){
           if(reader.project===undefined || reader.project===project)parts[name]=reader.capture();

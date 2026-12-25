@@ -83,7 +83,7 @@ try {
     await work().getByRole('tab', { name: /^人物/ }).click(); await wrap('阿青').locator('.ca-card').click();
     const tile = work().locator('.ca-tile-open').first(); await expect(tile).toBeVisible();
     await tile.click(); await work().getByRole('tab', { name: '剧本', exact: true }).click();
-    await expect(page).toHaveURL(/#\/project-scripts$/); await expect(page.getByRole('region', { name: '剧本区' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/p\/[^/]+\/project-scripts$/); await expect(page.getByRole('region', { name: '剧本区' })).toBeVisible();
     await page.waitForTimeout(650); await expect(settingsOpen()).toHaveCount(0);
     await page.locator('.sidebar').getByRole('button', { name: /^项目资产/ }).click(); await expect(work()).toBeVisible();
     await work().getByRole('tab', { name: /^人物/ }).click(); await page.waitForTimeout(650); await expect(settingsOpen()).toHaveCount(0);

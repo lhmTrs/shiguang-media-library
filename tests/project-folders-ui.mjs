@@ -126,10 +126,10 @@ try {
 
   await check('习惯性双击文件夹：进入剧，第二下不会选中或打开新页面上的卡；双击第 3 集打开素材使用', async () => {
     await card('打开剧 穿越计').dblclick(); await expect(heading('穿越计')).toBeVisible();
-    await page.waitForTimeout(300); await expect(page).toHaveURL(/#\/projects/); await expect(pf().locator('.pf-episode[data-selected]')).toHaveCount(0);
+    await page.waitForTimeout(300); await expect(page).toHaveURL(/#\/p\/[^/]+\/projects$/); await expect(pf().locator('.pf-episode[data-selected]')).toHaveCount(0);
     await page.waitForTimeout(400);
     await card('穿越计 第 3 集').dblclick();
-    await expect(page).toHaveURL(/#\/project-usage/); await expect(page.getByRole('region', { name: '项目素材篮' }).getByRole('heading', { name: '番外合集', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/#\/p\/[^/]+\/project-usage$/); await expect(page.getByRole('region', { name: '项目素材篮' }).getByRole('heading', { name: '番外合集', exact: true })).toBeVisible();
   });
 
   await check('FE-R2 反例：新建剧后剧列表请求挂起 → 切到「全部素材」再切回「项目」→ 放行请求：仍在新剧里，不用再双击', async () => {
@@ -157,7 +157,13 @@ try {
     await api(`/project-series/${target.id}`, { expected_revision: target.revision }, 'DELETE');
     // 项目页跟着顶栏走：刷新后进到当前项目那一层；关键是不再停在已被删掉的「续集」里，最外层也没有它
     await page.reload(); await expect(pf()).toBeVisible(); await expect(heading('续集')).toHaveCount(0);
-    await pf().getByRole('navigation', { name: '位置' }).getByRole('button', { name: '项目' }).click(); await expect(heading('项目')).toBeVisible(); await expect(card('打开剧 续集')).toHaveCount(0);
+    // A deleted saved folder can already have fallen back to the root.
+    if (!await heading('项目').isVisible()) {
+      await pf().getByRole('navigation', { name: '位置' }).getByRole('button', { name: '项目' }).click();
+    }
+    await expect(heading('项目')).toBeVisible();
+    await expect(card('打开剧 穿越计')).toBeVisible();
+    await expect(card('打开剧 续集')).toHaveCount(0);
   });
 
   assert.deepEqual(errors, [], '页面不应出现脚本错误');

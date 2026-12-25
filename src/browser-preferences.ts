@@ -49,8 +49,24 @@ export function readMemory(): BrowserMemory {
   const saved = readStored<Record<string, unknown>>(memoryKey, {}, (v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v));
   return Object.fromEntries(Object.entries(memoryDefaults).map(([key, value]) => [key, typeof saved[key] === 'boolean' ? saved[key] : value])) as BrowserMemory;
 }
-export function viewFromHash(hash: string) { return Object.keys(viewPaths).find(view => hash === '#/' + viewPaths[view]) ?? null; }
-export function viewHash(view: string) { return '#/' + (viewPaths[view] || viewPaths.all); }
+// The same project context follows every library view, including the asset
+// picker. Legacy links without a prefix are resolved once the library is ready.
+export function libraryRoute(hash: string) {
+  const match = /^#\/(?:p\/([^/]*)\/)?([^/]+)$/.exec(hash);
+  if (!match) return null;
+  const view = Object.keys(viewPaths).find(key => viewPaths[key] === match[2]);
+  if (!view) return null;
+  if (match[1] === undefined) return {view, project: null};
+  // Empty means invalid, distinct from an unscoped legacy link. Never use a
+  // decoded value for a request without looking it up in the current library.
+  let project = '';
+  try { project = decodeURIComponent(match[1]); } catch { /* invalid escape */ }
+  return {view, project};
+}
+export function viewFromHash(hash: string) { return libraryRoute(hash)?.view ?? null; }
+export function viewHash(view: string, project = '') {
+  return '#/' + (project ? 'p/' + encodeURIComponent(project) + '/' : '') + (viewPaths[view] || viewPaths.all);
+}
 export function initialView() {
   const explicit = viewFromHash(location.hash); if (explicit) return explicit;
   if (location.hash && !['#/login', '#/account'].includes(location.hash)) return 'all';

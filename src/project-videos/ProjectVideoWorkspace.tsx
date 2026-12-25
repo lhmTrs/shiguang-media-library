@@ -138,13 +138,7 @@ export function ProjectVideoWorkspace(props: ProjectVideoWorkspaceProps) {
   useEffect(() => {
     if (props.active && props.projectId) setSessions(old => old.includes(props.projectId) ? old : [...old, props.projectId]);
   }, [props.active, props.projectId]);
-  // 地址栏带着导演台位置（刷新、后退）而当前项目不是那条视频的项目时，先切到那个项目，由它的会话打开导演台。
-  const [addressTick, setAddressTick] = useState(0);
-  useEffect(() => { const changed = () => setAddressTick(t => t + 1); window.addEventListener('popstate', changed); return () => window.removeEventListener('popstate', changed); }, []);
-  useEffect(() => {
-    const desk = readDeskSearch(location.search);
-    if (props.active && desk && desk.projectId !== props.projectId && props.projects.some(p => p.id === desk.projectId)) props.onProject(desk.projectId);
-  }, [props.active, props.projectId, props.projects, addressTick]);
+  // The library router resolves both legacy desk links and project-prefixed links.
   return <section className="pv-workspace" hidden={!props.active} aria-label="项目生成视频">
     <header className="pv-header">
       <div className="pv-title"><Film size={20}/><h1>生成视频</h1><span>项目视频库</span></div>

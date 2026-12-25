@@ -63,6 +63,60 @@ try {
     await second.close();
     page=first;
   });
+  await check('无位置记忆时按网址锁集，切栏目、刷新、新窗口、历史和失效链接', async () => {
+    const isolated = await browser.newContext({viewport:{width:1480,height:1000}});
+    await isolated.addInitScript(() => {
+      localStorage.setItem('shiguang.browserMemory.v1', JSON.stringify({location:false}));
+      localStorage.setItem('shiguang.refreshSeconds','0');
+    });
+    const a = await isolated.newPage();
+    a.on('pageerror', e => errors.push(e.message));
+    const pathBar = a.locator('.ppb');
+    const id41 = await bar().getAttribute('data-project');
+    const link = (id, name) => origin + '/#/p/' + encodeURIComponent(id) + '/' + name;
+    await a.goto(origin + '/#/project-scripts');
+    await expect(pathBar).toContainText('第46集');
+    const id46 = await pathBar.getAttribute('data-project');
+    await expect(a).toHaveURL(link(id46, 'project-scripts'));
+    await pathBar.locator('[data-segment=episode]').click();
+    await pathBar.locator('.ppb-option[data-target-project="'+id41+'"]').click();
+    await expect(a).toHaveURL(link(id41, 'project-scripts'));
+    await a.reload();
+    await expect(pathBar).toContainText('第41集');
+    const nav = a.getByRole('navigation', {name:'主导航'});
+    const manage = a.locator('.sidebar').getByRole('button',{name:'素材管理',exact:true});
+    if (await manage.getAttribute('aria-expanded') === 'false') await manage.click();
+    const paths = {
+      '生成视频':'project-videos','摄影照片':'photos','分镜设计':'storyboards','项目资产':'project-assets',
+      '项目':'projects','素材使用':'project-usage','项目音乐':'project-music','提示词模板':'prompt-templates',
+      '全部素材':'materials','视频素材':'videos','音效':'sound-effects','音乐':'music','收藏':'favorites',
+      '分类管理':'categories','标签管理':'tags','重复音频':'duplicates','待确认':'review','离线素材':'offline',
+      '失效素材':'missing','剧本':'project-scripts',
+    };
+    for (const [name, path] of Object.entries(paths)) {
+      await nav.getByRole('button',{name,exact:true}).click();
+      await expect(a).toHaveURL(link(id41, path));
+      await a.reload();
+      await expect(pathBar).toHaveAttribute('data-project',id41);
+      await expect(nav.getByRole('button',{name,exact:true})).toHaveAttribute('aria-current','page');
+    }
+    const fresh = await browser.newPage();
+    await fresh.goto(a.url());
+    await expect(fresh.locator('.ppb')).toHaveAttribute('data-project', id41);
+    await fresh.close();
+    await pathBar.locator('[data-segment=episode]').click();
+    await pathBar.locator('.ppb-option[data-target-project="'+id46+'"]').click();
+    await expect(a).toHaveURL(link(id46, 'project-scripts'));
+    await a.goBack();
+    await expect(pathBar).toHaveAttribute('data-project', id41);
+    await a.goForward();
+    await expect(pathBar).toHaveAttribute('data-project', id46);
+    await a.goto(link('missing-project','project-scripts'));
+    await expect(a.getByText('链接中的项目或剧集不在当前素材库，请在顶栏重新选择。',{exact:true}).first()).toBeVisible();
+    await expect(pathBar).not.toHaveAttribute('data-project', /./);
+    await expect(a).toHaveURL(link('missing-project','project-scripts'));
+    await isolated.close();
+  });
   await check('素材翻页、单选、滚动和预览；批量勾选不恢复',async()=>{
     const photo=path.join(temp,'摄影照片');
     const sub=path.join(photo,'片场');

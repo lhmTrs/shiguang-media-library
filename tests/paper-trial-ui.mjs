@@ -209,7 +209,7 @@ try {
     await page.reload(); await expect(rows()).toHaveCount(4); // 不带上一步留下的选中行
     const mat = groupButton('素材'), proj = groupButton('项目');
     await expect(mat).toHaveAttribute('aria-expanded', 'true'); await expect(proj).toHaveAttribute('aria-expanded', 'false');
-    await expect(proj.locator('.sgp-group-count')).toHaveText('7');
+    await expect(proj.locator('.sgp-group-count')).toHaveText('8');
     await page.mouse.move(5, 950); await page.screenshot({path: path.join(evidence, 'on-sidebar-material.png'), animations: 'disabled'});
     await proj.click();
     await expect(proj).toHaveAttribute('aria-expanded', 'true'); await expect(mat).toHaveAttribute('aria-expanded', 'false');
