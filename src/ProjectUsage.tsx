@@ -1,3 +1,4 @@
+import {offset, pageNo, recovered, takePosition, useCapture} from './reload-position';
 import {useFeedbackToast} from './global-feedback';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AudioLines, Check, ChevronLeft, ChevronRight, ExternalLink, FileUp, Film, FolderKanban, Image, Layers, Music2, Pause, Play, Plus, Search, X } from "lucide-react";
@@ -48,9 +49,12 @@ export type ProjectUsageProps = {
 export function ProjectUsage({ project, request, revision, changed, play, playingId, isPlaying, edit, stopAudio, browseLibrary, headerActions, requestedTab, onBusyChange }: ProjectUsageProps) {
   const words = usePlatformWords();
   const activeId = project.id;
-  const [tab, setTab] = useState<"candidate" | "used">("candidate"), [q, setQ] = useState(""), [search, setSearch] = useState("");
-  const [items, setItems] = useState<Item[]>([]), [total, setTotal] = useState(0), [pages, setPages] = useState(0), [page, setPage] = useState(1);
-  const [kind, setKind] = useState(""), [kinds, setKinds] = useState(emptyKinds), [preview, setPreview] = useState<Asset | null>(null);
+  // Host keys the ledger by project ID. Only the first load may use its page.
+  const [resume] = useState(()=>requestedTab ? {} : recovered('usage',activeId));
+  const listRef = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<"candidate" | "used">(resume.tab==='used'?'used':'candidate'), [q, setQ] = useState(""), [search, setSearch] = useState("");
+  const [items, setItems] = useState<Item[]>([]), [total, setTotal] = useState(0), [pages, setPages] = useState(0), [page, setPage] = useState(pageNo(resume.page));
+  const [kind, setKind] = useState(mediaTypes.find(t=>t.kind===resume.kind)?.kind || ''), [kinds, setKinds] = useState(emptyKinds), [preview, setPreview] = useState<Asset | null>(null);
   const [checked, setChecked] = useState<string[]>([]), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [noteEditor, setNoteEditor] = useState<{ id: string; note: string } | null>(null), [importing, setImporting] = useState(false);
   useFeedbackToast(error, {source: '项目管理'});
@@ -64,8 +68,21 @@ export function ProjectUsage({ project, request, revision, changed, play, playin
   };
   useEffect(() => setPreview(null), [previewContext]);
   useEffect(() => { const timer = setTimeout(() => setSearch(q), 200); return () => clearTimeout(timer); }, [q]);
-  useEffect(() => { setKind(""); setPreview(null); setImporting(false); setQ(""); }, [activeId]);
-  useEffect(() => { setPage(1); setChecked([]); setNoteEditor(null); }, [activeId, tab, search, kind]);
+  useCapture('usage',true,()=>({tab,kind,page:q || search ? 1 : page,top:listRef.current?.scrollTop}),activeId);
+  const previousFilters=useRef([activeId,tab,search,kind]);
+  useEffect(() => {
+    const next=[activeId,tab,search,kind];
+    if(next.some((v,i)=>v!==previousFilters.current[i])){
+      takePosition('usage',activeId);
+      setPage(1); setChecked([]); setNoteEditor(null);
+    }
+    previousFilters.current=next;
+  }, [activeId, tab, search, kind]);
+  useEffect(()=>{
+    if(loading||!pages)return;
+    const pos=takePosition('usage',activeId);
+    if(listRef.current && pos.page===page)listRef.current.scrollTop=offset(pos.top);
+  },[activeId,loading,pages,page]);
   useEffect(() => {
     let live = true; setError("");
     setLoading(true);
@@ -96,7 +113,7 @@ export function ProjectUsage({ project, request, revision, changed, play, playin
     {/* 列表为空时，全选行和表头没有用，两条框线只显得空；读取中和有素材时照旧显示 */}
     {(loading || items.length > 0) && <><div className="project-selection"><label className="check-label"><input type="checkbox" aria-label="选择本页项目素材" disabled={loading || !items.length} checked={items.length > 0 && items.every(i => checked.includes(i.asset_id))} onChange={e => setChecked(e.target.checked ? items.map(i => i.asset_id) : [])}/>本页</label><span>{checked.length ? `已选 ${checked.length} 项` : `${total} 个素材`}</span>{checked.length > 0 && <><button className="plain" disabled={busy || loading} onClick={() => void perform(() => update(checked, tab === "used" ? "candidate" : "used"))}><Check size={15}/>{tab === "used" ? "退回候选" : "标记已使用"}</button><button className="icon-button" title="移出所选项目素材" aria-label="移出所选项目素材" disabled={busy || loading} onClick={() => void perform(() => remove(checked))}><X size={16}/></button></>}</div>
     <div className="project-list-heading"><span>素材</span><span>使用与操作</span></div></>}
-    <div className="project-items" aria-busy={loading}>{loading ? <p className="project-loading" role="status">正在读取…</p> : !items.length ? <div className="project-items-empty"><FolderKanban size={28} strokeWidth={1.5}/><p>{search ? "没有匹配的项目素材" : kind ? `暂无${mediaTypes.find(t => t.kind === kind)?.name || "此类"}素材` : tab === "candidate" ? "暂无候选素材" : "暂无已使用素材"}</p>{search || kind ? <button className="plain" onClick={() => { setQ(""); setKind(""); }}><X size={14}/>清除素材筛选</button> : tab === "used" ? <button className="plain" onClick={() => setTab("candidate")}><Layers size={15}/>查看候选素材</button> : browseLibrary && <button className="plain" onClick={browseLibrary}><Plus size={15}/>添加素材</button>}</div> : items.map(item => <article className="project-item" key={item.asset_id} data-project-asset={item.asset_id}
+    <div ref={listRef} className="project-items" aria-busy={loading}>{loading ? <p className="project-loading" role="status">正在读取…</p> : !items.length ? <div className="project-items-empty"><FolderKanban size={28} strokeWidth={1.5}/><p>{search ? "没有匹配的项目素材" : kind ? `暂无${mediaTypes.find(t => t.kind === kind)?.name || "此类"}素材` : tab === "candidate" ? "暂无候选素材" : "暂无已使用素材"}</p>{search || kind ? <button className="plain" onClick={() => { setQ(""); setKind(""); }}><X size={14}/>清除素材筛选</button> : tab === "used" ? <button className="plain" onClick={() => setTab("candidate")}><Layers size={15}/>查看候选素材</button> : browseLibrary && <button className="plain" onClick={browseLibrary}><Plus size={15}/>添加素材</button>}</div> : items.map(item => <article className="project-item" key={item.asset_id} data-project-asset={item.asset_id}
       onDoubleClick={event => { if (['photo', 'video'].includes(item.asset.kind) && mediaDoubleClick(event)) openPreview(item.asset, item.unavailable); }}>
       <input type="checkbox" aria-label={"选择项目素材：" + item.asset.name} checked={checked.includes(item.asset_id)} onChange={e => setChecked(ids => e.target.checked ? [...ids, item.asset_id] : ids.filter(id => id !== item.asset_id))}/>
       <ProjectAssetPreview asset={item.asset} unavailable={item.unavailable} playing={playingId === item.asset_id && isPlaying} click={() => ["photo", "video"].includes(item.asset.kind) ? openPreview(item.asset, item.unavailable) : ["mp4", "mov", "m4v", "mkv", "avi", "mts", "m2ts", "webm"].includes(item.asset.ext) ? openPreview({ ...item.asset, kind: "video" }, item.unavailable) : play(item.asset)}/>

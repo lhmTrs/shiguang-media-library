@@ -1,3 +1,4 @@
+import {forgetReload, loadReload, offset, pageNo, recovered, takePosition, stringIds, textId, useCapture, useTabReload} from './reload-position';
 import {UpdreamTaskEntry} from './updream/UpdreamTaskEntry';
 import {NoticesEntry} from './notices/NoticesEntry';
 import {confirmStoryboardLeave, hasStoryboardLeaveGuard} from './storyboard/leave-guard';
@@ -652,7 +653,7 @@ function App() {
     [error, setError] = useState("");
   useFeedbackToast(notice, {source: '素材管理', kind: 'auto'});
   useFeedbackToast(error, {source: '素材管理'});
-  const [mediaPreview, setMediaPreview] = useState<{asset: Asset; scope: string} | null>(null);
+  const [mediaPreview, setMediaPreview] = useState<{asset: Asset; scope: string; resumeTime?: number} | null>(null);
   const [tagRules, setTagRules] = useState<TagRules>(emptyTagRules);
   const [detailsHidden, setDetailsHidden] = useState(() => { try { return localStorage.getItem("shiguang.detailsHidden") === "true"; } catch { return false; } });
   const [detailsWidth, setDetailsWidth] = useState(() => { try { const n = Number(localStorage.getItem("shiguang.detailsWidth")); return Number.isFinite(n) && n >= 280 ? Math.min(n, 600) : 340; } catch { return 340; } });
@@ -761,11 +762,15 @@ function App() {
   const projectLibrary = useRef("");
   const [projectLocation, setProjectLocation] = useState(emptyProjectLocation);
   const pendingProjectVisit = useRef("");
+  useTabReload(projectLibraryId,view,activeProject,memory.location,projectsKnown);
+  const pendingBrowse = useRef<{ key?: string; rows?: Asset[]; position: ReturnType<typeof recovered> } | null>(null);
   const [projectMembers, setProjectMembers] = useState<{ asset_id: string; status: string }[]>([]);
   const [projectUsageCounts,setProjectUsageCounts] = useState<Record<string,number>>({});
   useEffect(()=>{let live=true;if(ready)void api<{asset_id:string;n:number}[]>("/projects/usage-counts").then(rows=>{if(live)setProjectUsageCounts(Object.fromEntries(rows.map(row=>[row.asset_id,Number(row.n)])));}).catch(()=>{});return()=>{live=false;};},[ready,projectRevision]);
   useEffect(() => {
     const changed = () => {
+      forgetReload();
+      pendingBrowse.current = null;
       projectReadVersion.current++;
       cancelCodexNavigation();
       pendingProjectVisit.current = "";
@@ -783,7 +788,9 @@ function App() {
     window.addEventListener("shiguang-library-identity-changed", changed);
     return () => window.removeEventListener("shiguang-library-identity-changed", changed);
   }, [cancelCodexNavigation]);
-  useEffect(() => {
+  // Commit a confirmed selection before paint. An immediate reload must also leave
+  // the most recent project available to a newly opened tab.
+  React.useLayoutEffect(() => {
     if (!projectsKnown) return;
     const byId = new Map(projects.map(project => [project.id, project]));
     const visited = pendingProjectVisit.current === activeProject ? byId.get(activeProject) : undefined;
@@ -807,7 +814,7 @@ function App() {
       };
     });
   }, [activeProject, projects, projectsKnown]);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!memory.location) clearProjectLocations();
     else if (projectLibraryId && projectsKnown) saveProjectLocation(projectLibraryId, projectLocation);
   }, [memory.location, projectLibraryId, projectLocation, projectsKnown]);
@@ -860,6 +867,7 @@ function App() {
   }
   function activateProject(id: string) {
     if (!projectLibrary.current || id === activeProject) return;
+    forgetReload();
     pendingProjectVisit.current = id;
     if (!id) setProjectLocation(previous => ({ ...previous, projectId: "" }));
     setChecked(new Set());
@@ -1256,7 +1264,32 @@ function App() {
   useFeedbackToast(auxiliaryError, {source: '素材管理'});
   const browseKey = useRef("");
   browseKey.current = assetParams().toString();
+  // Bind restoration to the first committed query after session hydration.
+  // A different filter, page, or library invalidates it even before the list arrives.
+  const restoreKey = JSON.stringify([projectLibraryId, browseKey.current, q]);
+  React.useLayoutEffect(() => {
+    const pending = pendingBrowse.current;
+    if (!ready || !pending) return;
+    if (!memory.location || (pending.key !== undefined && pending.key !== restoreKey)) {
+      pendingBrowse.current = null;
+    } else {
+      pending.key = restoreKey;
+    }
+  }, [ready, memory.location, restoreKey]);
+  // Scroll only after React has committed this response's rows. A frame callback
+  // can otherwise run while the previous empty list is still mounted.
+  React.useLayoutEffect(() => {
+    const pending = pendingBrowse.current;
+    if (!pending || pending.rows !== assets || pending.key !== restoreKey) return;
+    pendingBrowse.current = null;
+    const {position} = pending;
+    window.scrollTo(0,offset(position.scroll));
+    document.querySelector('main')?.scrollTo(0,offset(position.main));
+    document.querySelector('.results')?.scrollTo(offset(position.x),offset(position.y));
+    resultsBodyRef.current?.scrollTo(offset(position.left),offset(position.top));
+  }, [assets, restoreKey]);
   const previewContext = view + ':' + activeProject + ':' + browseKey.current;
+  const mediaVideo = useRef<HTMLVideoElement>(null);
   const previewAsset = mediaPreview?.scope === previewContext ? mediaPreview.asset : null;
   useEffect(() => setMediaPreview(null), [previewContext]);
   function openAssetPreview(asset: Asset) {
@@ -1383,6 +1416,18 @@ function App() {
     setTotal(data.total);
     setPages(data.pages);
     setPage(data.page);
+    const pending = pendingBrowse.current;
+    if (pending) {
+      const {position} = pending;
+      if (position.page === data.page && pending.key === restoreKey) {
+        pending.rows = data.items;
+        const item=data.items.find(a=>a.id===position.item);
+        if(item)setSelected(item);
+        const preview=data.items.find(a=>a.id===position.preview);
+        if(preview && ['photo','video'].includes(preview.kind))
+          setMediaPreview({asset:preview,scope:previewContext,resumeTime:offset(position.time)});
+      } else pendingBrowse.current = null;
+    }
     setListError('');
     } catch(e) {
       if(controller.signal.aborted||seq!==requestSeq.current||params.toString()!==browseKey.current)return;
@@ -1422,7 +1467,19 @@ function App() {
           const location = readMemory().location ? readProjectLocation(s.instanceId) : emptyProjectLocation;
           projectLibrary.current = s.instanceId;
           setProjectLocation(location);
-          setActiveProject(location.projectId);
+          const tabProject=loadReload(s.instanceId,viewRef.current);
+          setActiveProject(tabProject || location.projectId);
+          const list=takePosition('list');
+          if (list.page) {
+            pendingBrowse.current={position:list};
+            setRootFilter(stringIds(list.roots)); setCategory(textId(list.category));
+            setExt(textId(list.ext)); setDuration(textId(list.duration));
+            setCreatedFrom(textId(list.from)); setCreatedTo(textId(list.to));
+            setDateField(list.dateField==='captured'?'captured':'created');
+            setOnlyFavorites(list.favorites===true);setCaptureUnknown(list.unknown===true);
+            setTagRules({all:stringIds(list.all),any:stringIds(list.any),none:stringIds(list.none)});
+            setPage(pageNo(list.page));
+          }
           setProjectLibraryId(s.instanceId);
         }
         setReady(true);
@@ -1500,7 +1557,7 @@ function App() {
     return () => { live = false; clearInterval(t); };
   }, [ready, refreshSeconds]);
   useEffect(() => {
-    setPage(1);
+    if(!pendingBrowse.current)setPage(1);
     setChecked(new Set());
   }, [
     view,
@@ -1568,6 +1625,8 @@ function App() {
     if(!fromCodexTask)cancelCodexNavigation();
     if (!fromHistory && location.hash !== viewHash(v)) history.pushState({ shiguangView: v }, "", viewHash(v));
     if (v !== view) {
+      forgetReload();
+      pendingBrowse.current=null;
       filterMemory.current.set(view, { q, searchMode, nameOnly, rootFilter, category, tagRules, ext, duration, createdFrom, createdTo, dateField, captureUnknown, onlyFavorites });
       const saved = filterMemory.current.get(v);
       setQ(saved?.q || "");
@@ -1611,6 +1670,8 @@ function App() {
     return () => { window.removeEventListener('hashchange', changed); window.removeEventListener('popstate', changed); };
   }, []);
   function resetBrowserPreferences() {
+    forgetReload();
+    pendingBrowse.current=null;
     setExpandedNavGroups({ ...groupDefaults }); setNavCollapsed(false); setLayoutPreferences({}); setLayout(defaultLayout(view));
     setSearchMode('all'); setNameOnly(false); setAdvancedFilters(false); setVolume(.7);
     setSort('revealCount'); setSeriesMode(true); setPageSize(60); setCompactActions(true); setDetailsHidden(false); setDetailsWidth(340);
@@ -1684,6 +1745,19 @@ function App() {
     setInPoint(start); setOutPoint(Math.min(length, end));
   }
   const libraryView = !["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "promptTemplates", "categoryManagement", "tagManagement", "duplicates", "missing"].includes(view);
+  // Search text stays ephemeral. Avoid restoring its page into unrelated results.
+  useCapture('list',(libraryView || view==='missing') && ready && !q && !search,()=>{
+    // A second reload before the list response must keep the original selection and preview.
+    const pending = pendingBrowse.current;
+    if (pending?.key === restoreKey) return pending.position;
+    const results=document.querySelector('.results'), body=resultsBodyRef.current;
+    return {page,roots:rootFilter,category,ext,duration,from:createdFrom,to:createdTo,dateField,
+      favorites:onlyFavorites,unknown:captureUnknown,all:tagRules.all,any:tagRules.any,none:tagRules.none,
+      scroll:window.scrollY,main:document.querySelector('main')?.scrollTop,
+      preview:previewAsset?.id,time:mediaVideo.current?.currentTime,
+      item:selected?.id,x:results?.scrollLeft,y:results?.scrollTop,left:body?.scrollLeft,top:body?.scrollTop};
+  });
+
   const auditionContext = useRef({ id: playing?.id, view });
   auditionContext.current = { id: playing?.id, view };
   const auditionQueue = displayedAssets.filter(a => audioAsset(a) && a.ext !== "ncm" && a.online);
@@ -2149,12 +2223,12 @@ function App() {
         </header>
         {projectsError && ["projectUsage", "storyboard", "promptTemplates"].includes(view) && <div className="banner error" role="alert"><span>{projectsError}，项目列表未能更新，已有项目保留。</span><button onClick={refreshProjects}>重试项目列表</button></div>}
         <ProjectAssetWorkspace onOpenScript={() => { setScriptFocus(n => n + 1); navigate("projectScripts"); }} focusProject={projectAssetFocus} openSeasonSettings={seasonSettingsFocus?.projectId === activeProject ? seasonSettingsFocus : undefined} active={view === "projectAssets"} registerProjectSwitchGuard={registerProjectSwitchGuard} request={api} activeProject={activeProject} selectProject={selectKnownProject} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} onOpenShot={target=>{if(!selectKnownProject(target.projectId))return;setStoryboardShotFocus(previous=>({...target,request:(previous?.request??0)+1}));navigate("storyboard");}}/>
-        <PromptTemplateWorkspace ref={promptWorkspace} active={!specialPage&&view === "promptTemplates"} request={api} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} projects={projects} activeProject={activeProject} onTaskViewing={codexTasks.viewed}/>
+        {ready && <PromptTemplateWorkspace ref={promptWorkspace} active={!specialPage&&view === "promptTemplates"} request={api} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} projects={projects} activeProject={activeProject} onTaskViewing={codexTasks.viewed}/>}
         <ProjectVideoWorkspace namePrefixFor={namePrefixFor} focusVideo={fileTaskVideoFocus} onBusyChange={setProjectVideoBusy} active={view==="projectVideos"} projectId={activeProject} projects={projects} request={api} onProject={selectKnownProject} onStoryboard={()=>navigate("storyboard")}/>
         <ProjectMusicWorkspace active={view==="projectMusic"} projectId={activeProject} projects={projects} request={api}/>
         <ScriptAreaWorkspace active={view==="projectScripts"} projectId={activeProject} projects={projectDirectory?.projects ?? projects} series={projectDirectory?.series ?? []} request={api} registerProjectSwitchGuard={registerScriptSwitchGuard} scriptFocus={scriptFocus}/>
         <StoryboardWorkspace projectsKnown={projectsKnown} projectsError={projectsError} request={api} generationFocus={generationFocus} onTaskViewing={codexTasks.viewed} projects={projects} activeProject={activeProject} onAssets={() => {setProjectAssetFocus(p=>({id:activeProject,request:p.request+1}));navigate("projectAssets");}} onProjects={() => navigate("projects")} active={view === "storyboard"} refreshSeconds={refreshSeconds} appearance={storyboardAppearance} onAppearanceChange={setStoryboardAppearance} onSettings={() => setNavSettings(true)} shotFocus={storyboardShotFocus} onDirtyChange={setStoryboardDirty}/>
-        {["storyboard", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic"].includes(view) ? null : view === "projects" ? <>
+        {!ready || ["storyboard", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic"].includes(view) ? null : view === "projects" ? <>
           {directoryError && <div className="banner error" role="alert"><span>{directoryError}</span>{projectLibraryId && <button onClick={refreshProjects}>重试项目目录</button>}</div>}
           {projectDirectory ? <ProjectFolders {...projectFolderSeasonActions} projects={projectDirectory.projects} series={projectDirectory.series}
             seriesChanged={refreshProjects} activeId={activeProject} select={selectKnownProject}
@@ -3286,7 +3360,7 @@ function App() {
           }}
         />
       )}
-      {previewAsset && <MediaViewer target={assetMediaView(previewAsset)} label="素材原图或视频预览" onClose={() => setMediaPreview(null)} onPlay={pauseAudition}
+      {previewAsset && <MediaViewer target={assetMediaView(previewAsset)} label="素材原图或视频预览" videoRef={mediaVideo} initialTime={mediaPreview?.resumeTime} autoPlay={mediaPreview?.resumeTime===undefined} onClose={() => setMediaPreview(null)} onPlay={pauseAudition}
         repairLabel="返回素材详情核对" onRepair={() => { setSelected(previewAsset); setDetailsHidden(false); }}/>}
       {playing && (
         <div ref={playerRef} className="player audition-player">

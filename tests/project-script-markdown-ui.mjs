@@ -57,7 +57,8 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await context.addInitScript(() => localStorage.setItem('shiguang.refreshSeconds', '0'));
   page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
   page.on('request', r => { const u = new URL(r.url()); if (u.origin !== origin && !u.protocol.startsWith('data') && !u.protocol.startsWith('blob')) external.push(r.url()); });
-  const open = async () => { await page.goto(origin + '/#/project-scripts'); await page.reload(); await expect(work()).toBeVisible(); await selectProjectInBar(page, project.id); await expect(script()).toBeVisible(); };
+  // 「重新打开」要从新入口进入。本页 reload 单独测试保留原来的阅读或编辑状态。
+  const open = async () => { await page.goto(origin + '/?entry=' + crypto.randomUUID() + '#/project-scripts'); await expect(work()).toBeVisible(); await selectProjectInBar(page, project.id); await expect(script()).toBeVisible(); };
   await open();
 
   await check('空剧本直接进入编辑；输入 Markdown 后停在编辑，「阅读」在保存前不能点；大纲同时认「## 标题」和「1. 场二」', async () => {
@@ -70,6 +71,14 @@ try {
     await outline().nth(2).click(); assert.ok(await body().evaluate(t => t.selectionStart > 0), 'edit mode jumps in the text');
     await script().getByRole('button', { name: '保存剧本' }).click(); await expect(script().getByRole('button', { name: '保存剧本' })).toBeDisabled();
     await expect(body()).toBeVisible(); // stays in edit after saving
+    await page.reload();
+    await expect(viewBtn('编辑')).toHaveAttribute('aria-pressed','true');
+    await expect(body()).toHaveValue(markdown);
+    await viewBtn('阅读').click();
+    await expect(reader()).toBeVisible();
+    await page.reload();
+    await expect(viewBtn('阅读')).toHaveAttribute('aria-pressed','true');
+    await expect(reader()).toBeVisible();
   });
 
   await check('重新打开默认「阅读」：标题、加粗、斜体、引用、列表、分隔线按 Markdown 显示；网页代码和链接都只是文字', async () => {

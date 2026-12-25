@@ -43,7 +43,7 @@ try{
  const app=page.getByRole('region',{name:'提示词模板工作台'}),button=name=>app.getByRole('button',{name,exact:true}),menuItem=name=>app.getByRole('menu',{name:'更多模板操作'}).getByRole('menuitem',{name,exact:true}),more=async name=>{await button('更多').click();await menuItem(name).click();},libraryItem=name=>app.getByRole('menu',{name:'模板库操作'}).getByRole('menuitem',{name,exact:true}),library=async name=>{await button('模板库').click();await libraryItem(name).click();};let templateId;
  await check('Native React workspace, same navigation/settings/service and no iframe',async()=>{
   await expect(app.getByRole('heading',{name:'从一个好用的模板开始'})).toBeVisible();await expect(page.locator('iframe')).toHaveCount(0);await expect(button('模板库')).toBeVisible();await expect(app.getByRole('button',{name:'提示词界面设置'})).toBeVisible();await expect(app.locator('.prompt-head .prompt-actions-sep')).toHaveCount(0);await expect(app.getByRole('heading',{level:1,name:'提示词模板'})).toHaveCount(1);await expect(app.getByText('固定规则，填写关键内容，得到完整提示词。')).toHaveCount(0);
-  assert.deepEqual(await page.locator('#navigation-design > button').evaluateAll(xs=>xs.map(x=>x.getAttribute('aria-label'))),['项目','素材使用','项目资产','生成视频','分镜设计','提示词模板']);
+  assert.deepEqual(await page.locator('#navigation-design > button').evaluateAll(xs=>xs.map(x=>x.getAttribute('aria-label'))),['项目','素材使用','项目资产','剧本','生成视频','项目音乐','分镜设计','提示词模板']);
   await expect(page.getByRole('combobox',{name:'当前项目',exact:true})).toHaveCount(0);await expect(app.locator('.prompt-storage')).toContainText('SQLite');
   await button('选用内置模板').first().click();await expect(page.locator('.prompt-version-list article')).toHaveCount(4);await page.getByRole('button',{name:'关闭面板'}).click();
  });
@@ -114,6 +114,7 @@ try{
  await check('Header copy button, fill/Codex tabs and the More menu keep every action reachable',async()=>{
   await page.setViewportSize({width:1440,height:900});await app.getByLabel('搜索提示词模板').fill('');await api('/prompt-templates',{...fixture(),name:'标签验收模板'});
   await clearToasts();await library('重新读取');await app.locator('.prompt-template-list').getByRole('button').filter({hasText:'标签验收模板'}).click();await expect(app.getByRole('heading',{name:/标签验收模板/})).toBeVisible();
+  await page.reload();await expect(app.getByRole('heading',{name:/标签验收模板/})).toBeVisible();
   const fillTab=app.getByRole('tab',{name:'填写与复制',exact:true}),codexTab=app.getByRole('tab',{name:/用 Codex 生成/}),chat=page.getByRole('region',{name:'Codex 图文对话'}),topCopy=app.locator('.prompt-preview header').getByRole('button',{name:'复制完整提示词',exact:true}),bottomCopy=app.locator('.prompt-output-actions').getByRole('button',{name:'复制完整提示词',exact:true});
   // 默认停在「填写与复制」，Codex 区隐藏但不卸载
   await expect(fillTab).toHaveAttribute('aria-selected','true');await expect(codexTab).toHaveAttribute('aria-selected','false');await expect(app.locator('#prompt-panel-fill')).toBeVisible();await expect(chat).toBeHidden();assert.equal(await page.locator('.codex-chat').count(),1,'Codex area stays mounted while hidden');

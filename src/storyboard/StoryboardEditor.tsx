@@ -1,3 +1,4 @@
+import {offset, takePosition, textId, useCapture} from '../reload-position';
 import {notifyFeedback, useFeedbackToast} from '../global-feedback';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Scissors, Clapperboard, Upload, Download, Save, Undo2, Redo2, Plus, Copy, Trash2, ChevronDown, ChevronRight, X, Users, Image, Settings, FolderOpen, FileText, Search, Film, Link, AlertTriangle, Clock3, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SlidersHorizontal, MoreHorizontal, Check } from 'lucide-react';
@@ -57,6 +58,23 @@ export function StoryboardEditor({generationRequest,generationFocus,onGeneration
     const [shotVideo,setShotVideo]=useState<{shotId:string;number:string}|null>(null),shotVideoRef=useRef(shotVideo);shotVideoRef.current=shotVideo;
     const [boardMigration,setBoardMigration]=useState<MigrationView|null>(null);
     const shotVideoApi=useMemo(()=>createShotVideoApi(transport,projectId,()=>token.current),[transport,projectId]),shotSummaries=useShotSummaries(shotVideoApi,visible&&!!project);
+    useCapture('board',visible && !!project,()=>{
+      const table=editorRef.current?.querySelector('.sb-table-scroll');
+      return {view,shot:active,scene:sceneFilter,top:table?.scrollTop,left:table?.scrollLeft,
+        reading:reading && !modal && !oldMeta};
+    },projectId);
+    React.useLayoutEffect(()=>{
+      if(!visible||!project||!connected)return;
+      const position=takePosition('board',projectId);
+      if(!position.view || modal || shotFocus || generationFocus)return;
+      if(position.view==='pending'||position.view==='log')setView(position.view);
+      if(M.timeline(project).some((r:Any)=>r.shot.id===position.shot))setActive(textId(position.shot));
+      if(project.scenes.some((s:Any)=>s.id===position.scene))setSceneFilter(textId(position.scene));
+      if(position.reading===true)setReading(true);
+      requestAnimationFrame(()=>{
+        editorRef.current?.querySelector('.sb-table-scroll')?.scrollTo(offset(position.left),offset(position.top));
+      });
+    },[visible,project,connected,projectId]);
     const persistDraft=()=>{if(pRef.current&&!cache.set(storageKey('recovery'),JSON.stringify({project:pRef.current,hash:hash.current,revision:dbRevision.current,file,documentId:pRef.current.document_id??pRef.current.project_id,initializedAt:initializedAt.current,libraryId:libraryId.current})))say('浏览器未能缓存镜头输入，请保持页面打开并保存或导出，避免刷新丢失。');};
     const say = (s: string) => setNotice(s);
     useEffect(() => { if (!notice)
@@ -330,7 +348,7 @@ export function StoryboardEditor({generationRequest,generationFocus,onGeneration
         <footer className="sb-statusbar"><span>{project.scenes.length} 场 · {segSum?.segments.length??0} 段 · {rows.length} 镜 · {M.dialogueCount(project)} 条对白</span><button type="button" className="sb-segment-mode" title="修改分割模式" onClick={()=>setModal({type:'settings'})}>分割：{modeLabel(project.segment_settings)}</button><div className="sb-duration-summary"><Clock3 size={14}/><strong data-testid="total-duration">{M.sec(actual)} 秒</strong><span>目标 {M.sec(project.settings.target_duration_ms)} 秒</span>{actual!==project.settings.target_duration_ms&&<span className="sb-amber">差额 {actual>project.settings.target_duration_ms?'+':''}{M.sec(actual-project.settings.target_duration_ms)} 秒</span>}</div><small title={file}>{missing.length?`缺失 ${missing.length} 个素材，可重新定位`:'数据库保存 · 原文完整保留'}</small></footer>
       </>}
       </fieldset>
-       {oldMeta&&project&&visible&&<OldVersion api={history} meta={oldMeta} title={projectName} currentRevision={dbRevision.current??0} onClose={()=>setOldMeta(null)} onRestored={()=>{setOldMeta(null);setView("edit");void reloadCurrent();}}/>}{reading&&project&&visible&&<ReadingMode project={project} title={projectName} onClose={()=>setReading(false)} onJump={id=>{setReading(false);setActive(id);requestAnimationFrame(()=>document.querySelector(`tr[data-shot="${CSS.escape(id)}"]`)?.scrollIntoView({block:'center'}));}}/>}{generationOpen&&visible&&generation.libraryId&&<GenerationDialog projectId={projectId} projectName={projectName} libraryId={generation.libraryId} request={generationRequest} prepare={prepareGeneration} dirty={()=>!!pRef.current&&M.canonical(pRef.current)!==savedRef.current} projectLocked={generation.blocked} taskId={generationOpen.taskId} onImported={readGeneratedStoryboard} onViewing={onTaskViewing} onClose={()=>{setGenerationOpen(null);generation.refresh();}}/>}
+       {oldMeta&&project&&visible&&<OldVersion api={history} meta={oldMeta} title={projectName} currentRevision={dbRevision.current??0} onClose={()=>setOldMeta(null)} onRestored={()=>{setOldMeta(null);setView("edit");void reloadCurrent();}}/>}{reading&&project&&visible&&<ReadingMode project={project} reloadProject={projectId} title={projectName} onClose={()=>setReading(false)} onJump={id=>{setReading(false);setActive(id);requestAnimationFrame(()=>document.querySelector(`tr[data-shot="${CSS.escape(id)}"]`)?.scrollIntoView({block:'center'}));}}/>}{generationOpen&&visible&&generation.libraryId&&<GenerationDialog projectId={projectId} projectName={projectName} libraryId={generation.libraryId} request={generationRequest} prepare={prepareGeneration} dirty={()=>!!pRef.current&&M.canonical(pRef.current)!==savedRef.current} projectLocked={generation.blocked} taskId={generationOpen.taskId} onImported={readGeneratedStoryboard} onViewing={onTaskViewing} onClose={()=>{setGenerationOpen(null);generation.refresh();}}/>}
        {shotVideo&&visible&&<ShotVideoDialog key={shotVideo.shotId} api={shotVideoApi} shotId={shotVideo.shotId} shotNumber={shotVideo.number} summaries={shotSummaries.data?.shots??{}} onChanged={shotSummaries.refresh} onClose={()=>setShotVideo(null)}/>}
        
  {modal && <Modal top={['big-change','leave'].includes(modal.type)} disabled={generation.blocked} wide={['prompt', 'history', 'settings', 'repair', 'conflict', 'assets'].includes(modal.type)} title={({ import: '初始化项目分镜', repair: 'JSON 校验与修复', projects: '从旧版分镜导入', characters: '人物管理', assets: '参考素材管理', 'asset-picker':'加入项目资产', 'restore-backup':'恢复完整备份', settings: '项目设置', scene: '场景编辑', delete: '删除镜头', prompt: '整合视频提示词', history: '提示词版本', conflict: '外部更新 · 版本冲突', 'big-change': '这次保存改动很大', leave: `还有 ${modal.places||''} 处修改没保存`, split: '切出新段', recovery: '恢复未保存草稿', 'external-error': '磁盘文件无法载入' } as Record<string, string>)[modal.type]} onClose={() => {if(modal.type==='leave'){void settleLeave('stay');return;}if(modal.type==='big-change'){settleBig(false);return;}if(!modal.pending&&!busy)setModal(null);}}>

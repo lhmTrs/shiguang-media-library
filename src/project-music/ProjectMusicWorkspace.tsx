@@ -1,3 +1,4 @@
+import {takePosition, useCapture} from '../reload-position';
 // 项目音乐页：新画风试点。只用 --sg-* 变量，不改现有 --c-* 和其他页面。
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Check, Ellipsis, GitCompare, Music2, Plus, Star, Upload} from 'lucide-react';
@@ -73,6 +74,14 @@ export function ProjectMusicWorkspace({active, projectId, projects, request}: Pr
     return data?.projectId === projectId ? [...data.songs].sort((a, b) => order[a.status] - order[b.status] || b.createdAt - a.createdAt) : [];
   }, [data, projectId]);
   const songId = selected[projectId] && songs.some(s => s.id === selected[projectId]) ? selected[projectId] : songs[0]?.id;
+  useCapture('music',active && !!projectId,()=>({id:songId,tab}),projectId);
+  useEffect(()=>{
+    if(!active || !projectId || data?.projectId!==projectId)return;
+    const pos=takePosition('music',projectId);
+    if(pos.tab==='files'||pos.tab==='songs')setTabState(pos.tab);
+    const match=songs.find(s=>s.id===pos.id);
+    if(match)setSelected(old=>({...old,[projectId]:match.id}));
+  },[active,projectId,data,songs]);
   const song = songs.find(s => s.id === songId) ?? null;
 
   // 新拿到一首歌时默认展开最新一轮。

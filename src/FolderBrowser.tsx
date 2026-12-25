@@ -1,3 +1,4 @@
+import {pageNo, stringIds, takePosition, textId, useCapture} from './reload-position';
 import {useFeedbackToast} from './global-feedback';
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Folder, FolderOpen, FolderInput, FolderPlus, RefreshCw, Search, Tag, X, Play, Pause, Image, Film, Music2 } from "lucide-react";
@@ -79,10 +80,23 @@ export function FolderBrowser({ roots, request, revision, play, playingId, isPla
   const openPreview = (asset: Asset) => { previewScope.current = previewContext; setPreview(asset); };
   useEffect(() => setPreview(null), [previewContext]);
   const root = roots.find(r => r.id === active.root);
+  useCapture('folders',!!root,()=>({...active,kind,page:q||search?1:page,all:rules.all,any:rules.any,none:rules.none}));
+  useEffect(()=>{
+    if(!roots.length)return;
+    const pos=takePosition('folders');
+    const saved=roots.find(r=>r.id===pos.root);
+    if(!saved){
+      if(!roots.some(r=>r.id===active.root))setActive({root:roots[0].id,directory:''});
+      return;
+    }
+    setActive({root:saved.id,directory:textId(pos.directory)});
+    setRules({all:stringIds(pos.all),any:stringIds(pos.any),none:stringIds(pos.none)});
+    if(['music','sfx','photo','video'].includes(textId(pos.kind)))setKind(textId(pos.kind));
+    setPage(pageNo(pos.page));
+  },[roots,active.root]);
   const choose = (root: string, directory: string) => { setActive({ root, directory }); setPage(1); };
   useEffect(() => { setNewFolder(null); }, [active.root, active.directory]);
-  useEffect(() => { if (!roots.some(r => r.id === active.root)) setActive({ root: roots[0]?.id || "", directory: "" }); }, [roots, active.root]);
-  useEffect(() => { const timer = setTimeout(() => { setSearch(q); setPage(1); }, 220); return () => clearTimeout(timer); }, [q]);
+  useEffect(() => { if(q===search)return; const timer = setTimeout(() => { setSearch(q); setPage(1); }, 220); return () => clearTimeout(timer); }, [q,search]);
   useEffect(() => {
     if (!scanJob) return;
     let live = true, checking = false;

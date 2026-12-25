@@ -1,3 +1,4 @@
+import {pageNo, recovered, takePosition, textId, useCapture} from './reload-position';
 import {useFeedbackToast} from './global-feedback';
 import { useEffect, useRef, useState } from "react";
 import {
@@ -37,15 +38,16 @@ type Props = {
 };
 export function TagManager({ request, preview, stopPreview, changed, edit, revision, trash, canTrash }: Props) {
   const words = usePlatformWords();
+  const [resume]=useState(()=>recovered('tags'));
   const [queue, setQueue] = useState(false);
-  const [sort, setSort] = useState("revealCount");
+  const [sort, setSort] = useState(resume.sort==="name"||resume.sort==="recent"?resume.sort:"revealCount");
   const [tags, setTags] = useState<TagItem[]>([]),
-    [active, setActive] = useState("all"),
+    [active, setActive] = useState(textId(resume.active)||"all"),
     [tagSearch, setTagSearch] = useState("");
   const [items, setItems] = useState<Asset[]>([]),
     [total, setTotal] = useState(0),
     [pages, setPages] = useState(0),
-    [page, setPage] = useState(1);
+    [page, setPage] = useState(pageNo(resume.page));
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(""),
     [checked, setChecked] = useState<Set<string>>(new Set()),
@@ -63,9 +65,9 @@ export function TagManager({ request, preview, stopPreview, changed, edit, revis
   } | null>(null);
   const seq = useRef(0),
     loadRef = useRef<() => Promise<void>>(async () => {});
-  const [kind, setKind] = useState(""),
-    [tagSort, setTagSort] = useState("usage"),
-    [hideEmpty, setHideEmpty] = useState(false),
+  const [kind, setKind] = useState(['music','sfx','photo','video'].includes(textId(resume.kind))?textId(resume.kind):''),
+    [tagSort, setTagSort] = useState(resume.tagSort==="name"?"name":"usage"),
+    [hideEmpty, setHideEmpty] = useState(resume.hideEmpty===true),
     [quick, setQuick] = useState<Asset | null>(null);
   const all = {
     id: "all",
@@ -108,8 +110,13 @@ export function TagManager({ request, preview, stopPreview, changed, edit, revis
     const timer = setTimeout(() => setSearch(query), 220);
     return () => clearTimeout(timer);
   }, [query]);
+  useCapture('tags',true,()=>({active,kind,sort,tagSort,hideEmpty,page:query||search?1:page}));
+  const lastFilter=useRef([active,search,kind,sort]);
   useEffect(() => {
-    setPage(1);
+    takePosition('tags');
+    const next=[active,search,kind,sort];
+    if(next.some((v,i)=>v!==lastFilter.current[i]))setPage(1);
+    lastFilter.current=next;
     setChecked(new Set());
   }, [active, search, kind, sort]);
   useEffect(() => {

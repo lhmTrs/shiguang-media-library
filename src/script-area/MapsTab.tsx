@@ -1,3 +1,4 @@
+import {offset, recovered, takePosition, useCapture} from '../reload-position';
 // 「泳道图」标签：这一集所有的图（不按版本筛）。每张写清画在哪份稿子上、那份和当前稿是否相同。用户只看，不在这里编辑。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { contentDigestOf, dateTime, errorText, readPages, scriptBase, timeout } from './api';
@@ -17,12 +18,14 @@ function Sameness({ text }: { text: string }) {
 /** 一个项目的全部图摘要（首版最多 100 张）：标签数字和列表共用。 */
 /** 这一集的图摘要：先读最近 100 张，「再显示后面的」按 100 张一页接着读；刷新时按已经显示的张数重读。 */
 export function useMapList(request: ScriptRequest, projectId: string, active: boolean, reload: number) {
-  const [state, setState] = useState<{ projectId: string; items: MapSummary[]; total: number; error: string; loading: boolean }>({ projectId, items: [], total: 0, error: '', loading: false });
+  const [state, setState] = useState<{ projectId: string; items: MapSummary[]; total: number; error: string; loading: boolean }>({ projectId, items: [], total: 0, error: '', loading: true });
   const [want, setWant] = useState({ projectId, count: 100 });
   const [retry, setRetry] = useState(0);
-  const count = want.projectId === projectId ? want.count : 100;
+  const savedCount=offset(recovered('map',projectId).count);
+  const count = Math.max(want.projectId === projectId ? want.count : 100, Math.min(5000,savedCount));
   useEffect(() => {
     if (!active || !projectId) return;
+    if(count>100 && (want.projectId!==projectId||want.count!==count))setWant({projectId,count});
     const c = new AbortController();
     setState(s => ({ ...s, projectId, loading: true, error: '', ...(s.projectId !== projectId ? { items: [], total: 0 } : {}) }));
     readPages<MapSummary>(request, scriptBase(projectId) + '/maps', { want: count, signal: c.signal })
@@ -92,12 +95,34 @@ export function MapsTab({ projectId, request, list, currentDigest, onBack }: { p
   useEffect(() => { for (const m of maps.slice(0, 30)) { load(m.id); loadTarget(m.binding.target); } }, [maps, load, loadTarget]);
 
   const [reading, setReading] = useState(false);
-  const closeReading = useCallback(() => setReading(false), []);
-  useEffect(() => { setReading(false); }, [open, projectId]);
+  const readButton = useRef<HTMLButtonElement>(null);
+  const closeReading = useCallback(() => {
+    setReading(false);
+    readButton.current?.focus({preventScroll:true});
+  }, []);
+  useCapture('map',!!open,()=>({id:open,reading,count:100*Math.ceil(maps.length/100),
+    top:document.querySelector(reading?'.sa-reading-body':'.sa-map-scroll')?.scrollTop}),projectId);
+  const restore=useRef<{id:string;top:number}|null>(null);
+  useEffect(()=>{
+    if(!projectId||list.loading||list.error)return;
+    const pos=takePosition('map',projectId);
+    const target=maps.find(m=>m.id===pos.id);
+    if(!target||open)return;
+    restore.current={id:target.id,top:offset(pos.top)};
+    openMap(target.id);
+    setReading(pos.reading===true);
+  },[maps,list.loading,list.error,projectId,open]);
   const current = open ? details[keyOf(open)] : undefined;
+  useEffect(()=>{
+    if(!current||!('map' in current)||!restore.current||restore.current.id!==open)return;
+    const top=restore.current.top;
+    const el=document.querySelector(reading?'.sa-reading-body':'.sa-map-scroll');
+    const tick=requestAnimationFrame(()=>{if(el)el.scrollTop=top;restore.current=null;});
+    return ()=>cancelAnimationFrame(tick);
+  },[current,open,reading]);
   if (open) return <section className="sa-map-view" aria-label="泳道图">
-    <div className="sa-map-view-bar"><button type="button" onClick={() => { setOpenState(null); onBack?.(); }}>← 返回泳道图列表</button>
-      {current && 'map' in current && <button type="button" onClick={() => setReading(true)} title="整屏只看泳道图 · Esc 退出"><BookOpen size={15}/>阅读模式</button>}
+    <div className="sa-map-view-bar"><button type="button" onClick={() => { setOpenState(null); setReading(false); restore.current=null; onBack?.(); }}>← 返回泳道图列表</button>
+      {current && 'map' in current && <button ref={readButton} type="button" onClick={() => setReading(true)} title="整屏只看泳道图 · Esc 退出"><BookOpen size={15}/>阅读模式</button>}
       {current && 'map' in current && <span className="sa-map-on">画在 {boundLabel(current.renderData.binding.target)}<Sameness text={sameness(current.map.binding.target)}/></span>}</div>
     {!current ? <p className="ca-muted">正在读取这张图…</p> : 'error' in current ? <p className="ca-alert" role="alert">这张图没有读到：{current.error}　<button type="button" onClick={() => load(open, true)}>重试</button></p> : <>
       <IssueList issues={current.issues} title={current.issues.length ? `上传时的 ${current.issues.length} 条提醒` : undefined}/>

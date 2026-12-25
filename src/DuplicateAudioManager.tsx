@@ -1,3 +1,4 @@
+import {pageNo, recovered, takePosition, useCapture} from './reload-position';
 import {useFeedbackToast} from './global-feedback';
 import { useEffect, useState } from "react";
 import { AudioLines, Check, CheckCircle2, Copy, Download, ExternalLink, Files, HardDrive, LoaderCircle, Pause, Play, RefreshCw, Search, Tag, Trash2, X } from "lucide-react";
@@ -17,7 +18,8 @@ export function DuplicateAudioManager({ request, play, edit, playingId, isPlayin
   stopAudio?: () => void; runTask?: (label: string, fn: () => Promise<void>) => Promise<void>; cleared?: (ids: string[]) => void;
 }) {
   const words = usePlatformWords();
-  const [scope, setScope] = useState("sfx"), [force, setForce] = useState(false);
+  const [resume] = useState(()=>recovered('duplicates'));
+  const [scope, setScope] = useState(resume.scope==='all'||resume.scope==='music'?resume.scope:'sfx'), [force, setForce] = useState(false);
   const [state, setState] = useState<State>({ active: null, marking: false, report: null });
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   useFeedbackToast(error, {source: '素材管理'});
@@ -46,7 +48,13 @@ export function DuplicateAudioManager({ request, play, edit, playingId, isPlayin
   const running = !!state.active || !!state.cleanup || state.marking || busy || !!cleanupReport;
   const start = () => void action(async () => { await request("/duplicate-audio/start", { scope, force }); });
   const scopeLabel = scope === "music" ? "音乐" : scope === "all" ? "全部音频" : "音效";
-  useEffect(() => { setPage(n => Math.min(n, Math.max(1, Math.ceil(groups.length / 20)))); }, [groups.length]);
+  useCapture('duplicates',true,()=>({scope,report:state.report?.id,page:query?1:page}));
+  useEffect(() => {
+    if(loading)return;
+    const pos=takePosition('duplicates');
+    const max=Math.max(1, Math.ceil(groups.length / 20));
+    setPage(n=>Math.min(max, pos.scope===scope && pos.report===state.report?.id ? pageNo(pos.page) : n));
+  }, [loading,scope,state.report?.id,groups.length]);
   return <div className="duplicate-audio-page">
     {cleanupReport && <DuplicateCleanupDialog scope={scope} reportId={cleanupReport} request={request}
       close={() => { setCleanupReport(null); setRevision(n => n + 1); }} stopAudio={stopAudio} runTask={runTask}

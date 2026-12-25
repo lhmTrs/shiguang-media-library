@@ -1,3 +1,4 @@
+import {takePosition, useCapture} from '../reload-position';
 import {useFeedbackToast} from '../global-feedback';
 import React,{useEffect,useRef,useState} from 'react';
 import {Copy,Download,Edit3,Plus,Library,History,RotateCcw,Save,Search,Sparkles,Trash2,X,SlidersHorizontal,Upload,Database,Check,GripVertical,MoreHorizontal,ChevronDown,ListChecks} from 'lucide-react';
@@ -50,7 +51,20 @@ export function PromptEditor({active,request,refreshSeconds,onSettings,activePro
  async function run(fn:()=>Promise<void>){if(busyRef.current)return;busyRef.current=true;setBusy(true);setError('');try{await fn()}catch(e){setError((e as Error).message)}finally{busyRef.current=false;if(alive.current)setBusy(false)}}
  async function reload(){if(saving.current)await saving.current;if(dirty.current&&!confirm('本次输入尚未保存，请先下载备份。确定放弃本次输入并重新读取数据库？'))return;clearTimeout(timer.current);dirty.current=false;const rows=await list();const id=rows.some(r=>r.id===tRef.current?.id)?tRef.current!.id:rows[0]?.id;if(id)install(await api<Template>('/'+id));else{tRef.current=null;setSelected(null);setError('')}}
  async function open(id:string){const n=++seq.current;if(!await flush()||n!==seq.current)return;const t=await api<Template>('/'+id);if(n===seq.current){setTaskFocus(null);install(t);}}
- useEffect(()=>{alive.current=true;const n=seq.current;void run(async()=>{const items=await list(false);if(items[0]&&n===seq.current&&!taskNavigating.current)await open(items[0].id)});return()=>{alive.current=false;clearTimeout(timer.current)}},[]);
+ useCapture('template',active && !!selected && !deleted,()=>({id:selected?.id,tab}));
+ useEffect(()=>{
+   alive.current=true;
+   const n=seq.current;
+   void run(async()=>{
+     const items=await list(false);
+     if(!alive.current||!items.length||n!==seq.current||taskNavigating.current)return;
+     const pos=takePosition('template');
+     const match=items.find(item=>item.id===pos.id);
+     await open((match||items[0]).id);
+     if(match && pos.tab==='codex' && tRef.current?.id===match.id && !taskNavigating.current)setTab('codex');
+   });
+   return()=>{alive.current=false;clearTimeout(timer.current)};
+ },[]);
  useEffect(()=>{registerTaskLeaveGuard?.(async isCurrent=>{if(modalRef.current||busyRef.current)throw Error('请先完成或关闭当前提示词面板，原输入保留');chatGuard.current();do{if(!await flush())throw Error('模板草稿未保存，未跳转');if(!isCurrent())return;}while(dirty.current);chatGuard.current();});return()=>registerTaskLeaveGuard?.(null);},[request,modal,registerTaskLeaveGuard]);
  useEffect(()=>{registerTaskNavigator?.(async(target,isCurrent)=>{
   if(modalRef.current)throw Error('当前模板面板尚未关闭，请先保存或关闭面板；内容未丢弃');

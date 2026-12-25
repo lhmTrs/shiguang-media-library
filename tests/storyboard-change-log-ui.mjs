@@ -141,7 +141,18 @@ try {
     await page.getByRole('button', { name: '阅读模式' }).click();
     const dlg = page.getByRole('dialog', { name: '分镜阅读模式' });
     await expect(dlg.locator('.sb-reading-cut').first()).toContainText('01 → 02'); await shot('s7-reading');
+    const reader=dlg.locator('.sb-reading-body');
+    await dlg.locator('.sb-reading-toggle input').uncheck();
+    const scroll=await reader.evaluate(el=>{ el.scrollTop=413;return el.scrollTop; });
+    assert.ok(scroll>0);
+    await page.reload();
+    await expect(dlg).toBeVisible();
+    await expect(dlg.locator('.sb-reading-toggle input')).not.toBeChecked();
+    await expect.poll(()=>reader.evaluate(el=>el.scrollTop)).toBe(scroll);
     await page.keyboard.press('Escape'); await expect(dlg).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('button',{name:'阅读模式'})).toBeVisible();
+    await expect(dlg).toHaveCount(0);
     await page.getByRole('button', { name: '阅读模式' }).click(); await dlg.locator('.sb-reading-num').nth(6).click();
     await expect(dlg).toHaveCount(0); await expect(page.getByTestId('shot-row-07')).toHaveClass(/sb-active-row/);
   });

@@ -54,6 +54,12 @@ try {
     await ledger().getByRole('checkbox', { name: /^手动已使用：合成图片1/ }).click();
     await expect(ledger().getByRole('tab', { name: /^已使用 1/ })).toBeVisible(); await expect(ledger().getByRole('tab', { name: /^候选素材 1/ })).toBeVisible();
     await ledger().getByRole('tab', { name: /^已使用/ }).click(); await expect(rows()).toHaveCount(1); await expect(rows().first()).toContainText('合成图片1');
+    await ledger().getByRole('button',{name:'筛选项目照片'}).click();
+    await page.reload();
+    await expect(ledger().getByRole('tab',{name:/^已使用/})).toHaveAttribute('aria-selected','true');
+    await expect(ledger().getByRole('button',{name:'筛选项目照片'})).toHaveAttribute('aria-pressed','true');
+    await expect(rows().first()).toContainText('合成图片1');
+    await ledger().getByRole('button',{name:'筛选项目全部'}).click();
     await ledger().getByRole('tab', { name: /^候选素材/ }).click(); await expect(rows()).toHaveCount(1);
   });
 

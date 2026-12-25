@@ -1,3 +1,4 @@
+import {offset, recovered, takePosition, useCapture} from '../reload-position';
 import {notifyFeedback, useFeedbackToast} from '../global-feedback';
 import { shortVideoName } from './display-name.mjs';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -293,7 +294,15 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
   const folderLabel = (id: string) => id === 'root' ? '项目根目录' : folderTrail(folders, id).map(f => f.name).join(' / ');
   const folderName = folderId === 'all' || folderId === 'root' || folderId === 'reject' ? '项目根目录' : folderLabel(folderId) || '当前文件夹';
   const folderBlocked = (id: string) => !!taskRef.current && !terminal(taskRef.current.receipt) && taskRef.current.kind === 'import' && folderContains(folders, id, taskRef.current.folderId);
+  useCapture('videos',active && !!collection,()=>({
+    folderId,view,queryScope,attentionOnly,adoptionFilter,
+    preview:deskRef.current?'':expandedId,time:previewVideo.current?.currentTime,
+    selected:multiPicked.length ? '' : selectedId,
+    top:sessionRef.current?.querySelector('.pv-library')?.scrollTop,
+    detail:sessionRef.current?.querySelector('.pv-detail-scroll')?.scrollTop,
+  }),projectId);
   function navigateFolder(id: FolderView) {
+    takePosition('videos',projectId);
     // Re-clicking the current folder must not blank the list: the folder effect would not run again.
     if (id === folderRef.current) { void refresh(); return; }
     folderRef.current = id; listSerial.current += 1; setFolderId(id); setSelectedId(''); setMultiPicked([]); setExpandedId('');
@@ -318,6 +327,33 @@ function ProjectVideoSession({ active, projectId, projects, request, onStoryboar
       const next = await api<ProjectVideoCollection>(`?folderId=${encodeURIComponent(targetFolder)}`);
       if (!isCurrent(ticket) || serial !== listSerial.current || folderRef.current !== targetFolder) return;
       if (next.project.id !== projectId || next.videos.some(v => v.projectId !== projectId)) throw Error('项目响应不匹配，已保留原页面。');
+      // Resolve folder IDs against this project's current tree. Explicit jumps win.
+      if(selectId || focusVideo?.projectId===projectId || readDeskSearch(location.search))takePosition('videos',projectId);
+      const folder=recovered('videos',projectId).folderId;
+      if(typeof folder==='string' && folder!==targetFolder &&
+         (folder==='all'||folder==='reject'||next.folders.some(f=>f.id===folder))){
+        folderRef.current=folder;
+        setFolderId(folder);
+        return;
+      }
+      const pos=takePosition('videos',projectId);
+      if(pos.folderId===targetFolder){
+        if(pos.view==='prompts')setView('prompts');
+        if(pos.queryScope==='name'||pos.queryScope==='prompt')setQueryScope(pos.queryScope);
+        if(pos.adoptionFilter==='candidate'||pos.adoptionFilter==='adopted')setAdoptionFilter(pos.adoptionFilter);
+        setAttentionOnly(pos.attentionOnly===true);
+        selectId=next.videos.find(v=>v.id===pos.selected)?.id;
+        const preview=next.videos.find(v=>v.id===pos.preview && v.status!=='changed');
+        if(preview){
+          setPreviewStart({videoId:preview.id,time:offset(pos.time),playing:false});
+          setExpandedId(preview.id);
+        }
+        requestAnimationFrame(()=>{
+          if(!isCurrent(ticket)||serial!==listSerial.current)return;
+          sessionRef.current?.querySelector('.pv-library')?.scrollTo(0,offset(pos.top));
+          sessionRef.current?.querySelector('.pv-detail-scroll')?.scrollTo(0,offset(pos.detail));
+        });
+      }
       for (const video of next.videos) {
         const content = video.status === 'changed' ? 'changed' : contentKey(video);
         const prior = playbackContent.current.get(video.id);

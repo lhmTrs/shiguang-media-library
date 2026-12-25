@@ -70,6 +70,8 @@ try {
   await check('布局：未选中时不显示详情；详情先提示词后资料，不挂播放器；页面不整体滚动', async () => {
     await expect(detail()).toHaveCount(0);
     await card('清晨远景.mp4').click(); await expect(detail()).toBeVisible();
+    await page.reload();
+    await expect(detail()).toContainText('清晨远景.mp4');
     assert.equal(await detail().locator('video').count(), 0, '详情不应自动加载视频');
     const order = await detail().evaluate(el => { const p = el.querySelector('.pv-prompt-fields'), n = el.querySelector('.pv-basic-fields'); return !!p && !!n && !!(p.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING); });
     assert.ok(order, '参考提示词应在视频资料之前');
@@ -79,6 +81,9 @@ try {
 
   await check('双击和 Enter 打开原视频预览，Esc 关闭', async () => {
     await card('清晨远景.mp4').dblclick(); const viewer = page.getByRole('dialog', { name: /项目原视频预览/ }); await expect(viewer).toBeVisible();
+    await page.reload();
+    await expect(viewer).toBeVisible();
+    await expect(viewer.locator('video')).toHaveJSProperty('paused',true);
     await page.keyboard.press('Escape'); await expect(viewer).toHaveCount(0);
     await card('清晨远景.mp4').focus(); await page.keyboard.press('Enter'); await expect(viewer).toBeVisible();
     await page.keyboard.press('Escape'); await expect(viewer).toHaveCount(0);
@@ -113,7 +118,12 @@ try {
     await expect(card('旧外部来源.mp4').locator('.pv-card-folder')).toHaveText('旧视频 · 原位置');
     await page.unrouteAll({ behavior: 'wait' }); await work().getByRole('button', { name: '更多视频操作' }).click(); await page.getByRole('menuitem', { name: /刷新视频资料/ }).click();
     await expect(card('旧外部来源.mp4')).toHaveCount(0);
-    await chip('第一场').click(); await card('手部特写.mp4').dragTo(chip('第二场'));
+    await chip('第一场').click();
+    await card('手部特写.mp4').click();
+    await page.reload();
+    await expect(detail()).toContainText('手部特写.mp4');
+    await expect(card('清晨远景.mp4')).toHaveCount(0);
+    await card('手部特写.mp4').dragTo(chip('第二场'));
     await expect(modal()).toContainText('移动视频'); assert.equal((await api(pv('?folderId=all'))).videos.find(v => v.id === bId).folderId, f1id, '拖放本身不应移动');
     await modal().getByRole('button', { name: /核对操作影响/ }).click(); await modal().getByRole('button', { name: /确认执行/ }).click();
     await expect.poll(async () => (await api(pv('?folderId=all'))).videos.find(v => v.id === bId).folderId).toBe(f2id);

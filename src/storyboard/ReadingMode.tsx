@@ -1,3 +1,4 @@
+import {offset, takePosition, useCapture} from '../reload-position';
 // 分镜「阅读模式」（用户认可的设计稿）：整屏只留阅读内容，顶部一条细栏；Esc 退出。
 // 左边是画面和台词，右边一窄栏放镜头和声音（可收起）；两个镜头之间显示上一镜的「剪辑衔接」。只读，不改分镜。
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -20,12 +21,28 @@ type DiffChange = {field: string; before: unknown; after: unknown; deleted: bool
 const FIELD: Record<string, string> = {framing: '景别与角度', action: '画面与人物动作', camera: '摄影机设计', sound: '环境与动作声', dialogue: '对白', duration_ms: '时长', transition: '剪辑衔接', order: '镜头顺序', scene_id: '所属场景', $entity: '整镜', $number: '全片镜号'};
 const text = (v: unknown) => v === null || v === undefined || v === '' ? '（空）' : typeof v === 'string' ? v : JSON.stringify(v);
 /** banner/diff 用于「查看旧版本」：只读，diff 来自「这一版 → 当前版本」，删除线是当前版，绿色是这一版。 */
-export function ReadingMode({project, title, onClose, onJump, exitLabel = '退出阅读', banner, diff}: {project: Any; title: string; onClose: () => void; onJump?: (shotId: string) => void; exitLabel?: string; banner?: React.ReactNode; diff?: Map<string, DiffChange[]>}) {
+export function ReadingMode({project, reloadProject, title, onClose, onJump, exitLabel = '退出阅读', banner, diff}: {project: Any; reloadProject?: string; title: string; onClose: () => void; onJump?: (shotId: string) => void; exitLabel?: string; banner?: React.ReactNode; diff?: Map<string, DiffChange[]>}) {
   const rows: Row[] = useMemo(() => M.timeline(project), [project]);
   const [side, setSide] = useState(true), [nav, setNav] = useState(readNav), [current, setCurrent] = useState('');
   const navBox = useRef<HTMLElement>(null), pinned = useRef<{id: string; top: number} | null>(null);
   const segStart = useMemo(() => new Map<string, Any>(segmentSummary(project).segments.map((g: Any) => [g.start_shot_id, g])), [project]);
   const exit = useRef<HTMLButtonElement>(null), body = useRef<HTMLDivElement>(null);
+  useCapture('reader',!!reloadProject,()=>({top:body.current?.scrollTop,side,current}),reloadProject);
+  React.useLayoutEffect(()=>{
+    if(!reloadProject||!body.current)return;
+    const pos=takePosition('reader',reloadProject);
+    if(typeof pos.side!=='boolean')return;
+    setSide(pos.side);
+    const root=body.current;
+    requestAnimationFrame(()=>{
+      if(!root.isConnected)return;
+      root.scrollTop=offset(pos.top);
+      if(typeof pos.current==='string'&&rows.some(r=>r.shot.id===pos.current)){
+        pinned.current={id:pos.current,top:root.scrollTop};
+        setCurrent(pos.current);
+      }
+    });
+  },[reloadProject]);
   const names = useMemo(() => new Map<string, string>((project.characters ?? []).map((c: Any) => [c.id, c.name])), [project]);
   const scenes = useMemo(() => {
     const out: {scene: Any; index: number; rows: Row[]}[] = [];

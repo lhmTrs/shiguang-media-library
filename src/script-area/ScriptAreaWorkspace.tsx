@@ -1,3 +1,4 @@
+import {offset, takePosition, textId, useCapture} from '../reload-position';
 // 侧栏「剧本」：一集（或单独项目）的剧本区。头部、版本条、三个标签（剧本｜泳道图 N｜甲方资料 N）、定稿对话框。
 // 选剧和集走顶栏（和「项目资产」一样），这里只读宿主给的当前项目。
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -48,6 +49,12 @@ function ReadOnlyScript({ request, projectId, version, names }: { request: Scrip
       .then(d => { if (live) { if (d.id !== version.id) throw Error('版本回执不一致'); setDoc(d); } }).catch(e => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [request, projectId, version.id]);
+  useCapture('script-history',doc?.id===version.id,()=>({id:version.id,top:reader.current?.scrollTop}),projectId);
+  useLayoutEffect(()=>{
+    if(doc?.id!==version.id || !reader.current)return;
+    const pos=takePosition('script-history',projectId);
+    if(pos.id===version.id)reader.current.scrollTop=offset(pos.top);
+  },[doc,version.id,projectId]);
   const outline = doc ? scriptOutline(doc.content) : [];
   const jump = (line: number) => { const host = reader.current; if (!host) return; let t: HTMLElement | null = null; host.querySelectorAll<HTMLElement>('[data-line]').forEach(el => { if (Number(el.dataset.line) <= line) t = el; }); if (t) host.scrollTop = Math.max(0, (t as HTMLElement).offsetTop - host.offsetTop - 8); };
   return <section className="ca-project-script is-mid sa-readonly" aria-label="项目剧本（只读）">
@@ -138,7 +145,14 @@ function Workspace({ active, projectId, projects, series, request, registerProje
   const maps = useMapList(request, projectId, active, reloadMaps);
   const materials = useMaterialList(request, projectId, active, reloadMaterials);
 
-  useEffect(() => { setViewing({ kind: 'draft' }); setNotice(''); setFinalizing(false); }, [projectId]);
+  useCapture('scripts',active && !!projectId,()=>({tab,kind:viewing.kind,id:viewing.kind==='draft'?'':viewing.id}),projectId);
+  useLayoutEffect(() => {
+    const pos=takePosition('scripts',projectId);
+    if(pos.tab==='maps'||pos.tab==='materials')setTab(pos.tab);
+    setViewing((pos.kind==='version'||pos.kind==='legacy')&&textId(pos.id)
+      ? {kind:pos.kind,id:textId(pos.id)} : {kind:'draft'});
+    setNotice('');setFinalizing(false);
+  },[projectId]);
   useEffect(() => { if (scriptFocus) { setTab('script'); setViewing({ kind: 'draft' }); } }, [scriptFocus]);
   // 草稿元信息（头部时间、定稿前的空稿判断）：每次读取领一个编号，回来时不是最新一次、或已经换了项目，就丢掉，
   // 成功和失败都一样（PR154 独验 P2：切项目后旧项目的空草稿晚到，挡住了新项目定稿）。
@@ -173,6 +187,11 @@ function Workspace({ active, projectId, projects, series, request, registerProje
   const formal = list.filter(v => v.kind === 'version'), legacy = list.find(v => v.kind === 'legacy');
   const nextNo = Math.max(0, ...formal.map(v => v.versionNo ?? 0)) + 1;
   const viewed = viewing.kind === 'draft' ? null : list.find(v => v.id === viewing.id) ?? null;
+  useEffect(()=>{
+    if(viewing.kind!=='draft' && versions?.projectId===projectId && !versions.error && !viewed){
+      setViewing({kind:'draft'});setNotice('原版本已不在列表中，已回到当前稿。');
+    }
+  },[versions,projectId,viewing,viewed]);
   const history = [...formal, ...(legacy ? [legacy] : [])];
 
   function startFinalize() {
@@ -211,7 +230,7 @@ function Workspace({ active, projectId, projects, series, request, registerProje
           draft={{ onSaved: () => readDraft() }}/>
       </div>
       {tab === 'script' && viewed && <ReadOnlyScript request={request} projectId={projectId} version={viewed} names={names}/>}
-      {tab === 'maps' && <MapsTab projectId={projectId} request={request} list={maps} currentDigest={currentDigest}/>}
+      {tab === 'maps' && <MapsTab key={projectId} projectId={projectId} request={request} list={maps} currentDigest={currentDigest}/>}
       {tab === 'materials' && <MaterialsTab projectId={projectId} seriesId={seriesHit?.node.series.id ?? null} seriesName={seriesHit?.node.series.name ?? ''} request={request} list={materials} onChanged={() => setReloadMaterials(n => n + 1)}/>}
     </div>
     {finalizing && <FinalizeDialog projectId={projectId} nextNo={nextNo} request={request} onClose={() => setFinalizing(false)} onDone={v => {
