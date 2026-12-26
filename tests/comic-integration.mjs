@@ -270,7 +270,19 @@ try {
   await capture('panels');
   await click('整集现稿');
   await expect(page.locator('.comic-live').nth(13)).toContainText('新动作');
+  const edited = await api(base);
+  edited.project.scenes.flatMap((s) => s.shots)[13].action = '二次修改';
+  await api(base, {
+    project: edited.project,
+    expected_revision: edited.revision,
+    request_id: crypto.randomUUID(),
+    change: { author: 'agent', reason_category: 'shot_feel', reason_text: '合成刷新测试' },
+  }, 'PUT');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.comic-live').nth(13)).toContainText('二次修改');
+  await expect(caption).toContainText('第 5 页 / 共 8 页 · 第 2 版');
   await click('画页原稿');
+  await expect(page.locator('.comic-shots')).not.toContainText('二次修改');
   await expect(page.locator('.comic-shots')).not.toContainText('新动作');
   await page.locator('.comic-shots').evaluate((el) => (el.scrollTop = 0));
   await expect(caption).toContainText('第 5 页');
@@ -288,9 +300,26 @@ try {
   await expect
     .poll(() => page.locator('.comic-strip').evaluate((el) => Math.abs(el.children[3].offsetTop - el.scrollTop)))
     .toBeLessThan(2);
+  async function checkResize(number, viewport) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect.poll(() => page.locator('.comic-strip').evaluate((el) => {
+      const line = el.scrollTop + el.clientHeight * 0.48;
+      return [...el.children].findIndex((f) => f.offsetTop + f.offsetHeight > line) + 1;
+    })).toBe(number);
+    await expect(page.locator('select[aria-label=跳到漫画页]')).toHaveValue(String(number));
+    assert.equal(new URLSearchParams(page.url().split('?')[1]).get('page'), String(number));
+  }
+  const wide = { width: 1440, height: 900 }, narrow = { width: 900, height: 760 };
+  await checkResize(4, narrow);
+  await checkResize(4, wide);
   await page.locator('.comic-strip').hover();
   await page.mouse.wheel(0, 1300);
   await expect.poll(() => new URL(page.url()).hash).not.toContain('page=4&');
+  const scrolled = Number(await page.locator('select[aria-label=跳到漫画页]').inputValue());
+  await checkResize(scrolled, narrow);
+  await checkResize(scrolled, wide);
+  console.log('PASS 固定链接和手动滚动后缩放保页，整集现稿更新保留原版');
   await page.locator('select[aria-label=漫画册]').selectOption('try');
   await expect(caption.first()).toContainText('第 1 页 / 共 2 页');
   await page.goBack();

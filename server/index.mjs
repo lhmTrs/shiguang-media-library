@@ -1533,7 +1533,7 @@ if (process.env.NODE_ENV === "production") {
 }
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  if (["ASSET_IS_ALIAS", "MERGE_HISTORY_RETAINED"].includes(error.code)) return res.status(409).json({ error: error.message, code: error.code, ...(error.code === "ASSET_IS_ALIAS" ? { canonicalAssetId: error.canonicalAssetId } : {}) });
+  if (["ASSET_IS_ALIAS", "MERGE_HISTORY_RETAINED", "COMIC_EDITION_RETAINED"].includes(error.code)) return res.status(409).json({ error: error.message, code: error.code, ...(error.code === "ASSET_IS_ALIAS" ? { canonicalAssetId: error.canonicalAssetId } : {}) });
   console.error(error.message);
   res
     .status(400)

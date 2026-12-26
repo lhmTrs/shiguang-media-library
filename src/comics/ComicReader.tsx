@@ -27,7 +27,7 @@ type Page = {
   panels: { box?: number[]; shotIds?: string[] }[];
 };
 type Edition = { book: string; title: string; version: number };
-type Book = Edition & { project: string; latest: number; pages: Page[] };
+type Book = Edition & { revision: number; project: string; latest: number; pages: Page[] };
 type Address = { book: string; v?: number; page: number; scroll: boolean; side: boolean };
 function readAddress(project: string): Address {
   const r = libraryRoute(location.hash);
@@ -155,10 +155,18 @@ export function ComicReader({ project, library, request, episode }: Props) {
   useEffect(() => {
     if (!project || !library) return;
     let live = true;
+    let seq = 0;
     async function poll() {
+      const id = ++seq;
       try {
-        const r = await request<{ editions: Edition[] }>(path + '/index');
-        if (live) setEditions(r.editions);
+        const r = await request<{ revision: number; editions: Edition[] }>(path + '/index');
+        if (!live || id !== seq) return;
+        setEditions(r.editions);
+        // Refresh change flags for the pinned edition, never advance it to the newest edition.
+        if (book?.version && book.revision !== r.revision) {
+          const updated = await request<Book>(path + '?book=' + book.book + '&v=' + book.version);
+          if (live && id === seq) setBook((shown) => (shown === book ? updated : shown));
+        }
       } catch {
         /* Keep the displayed edition if the library is temporarily offline. */
       }
@@ -173,7 +181,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
       clearInterval(timer);
       window.removeEventListener('focus', poll);
     };
-  }, [path, library, book?.version]);
+  }, [path, library, book]);
   useEffect(() => {
     if (!project || !library) return;
     if (book && book.version === pos.v && book.book === pos.book) return;
@@ -216,16 +224,47 @@ export function ComicReader({ project, library, request, episode }: Props) {
     return () => {
       live = false;
     };
-  }, [pos.side, liveText, path, book?.version]);
+  }, [pos.side, liveText, path, book?.version, book?.revision]);
+  // The reading line stays at the same fraction of the current page on reflow.
+  // A resize can clamp scrollTop and dispatch scroll before ResizeObserver runs.
+  const anchor = useRef<{ page: number; fraction: number; geometry: string }>();
+  function geometry(area: HTMLElement, item: HTMLElement) {
+    return [area.clientWidth, area.clientHeight, item.offsetTop, item.offsetHeight].join('/');
+  }
+  function remember(area: HTMLElement, page: number) {
+    const item = area.children[page - 1] as HTMLElement | undefined;
+    if (!item) return;
+    const fraction = (area.scrollTop + area.clientHeight * 0.48 - item.offsetTop) / Math.max(1, item.offsetHeight);
+    anchor.current = { page, fraction: Math.min(0.99, Math.max(0.01, fraction)), geometry: geometry(area, item) };
+  }
   function alignPage() {
     const area = strip.current;
     if (!area || !active.current.scroll || !pin.current) return;
     const item = area.children[pin.current - 1] as HTMLElement | undefined;
-    if (item) area.scrollTop = item.offsetTop;
+    if (item) {
+      area.scrollTop = item.offsetTop;
+      remember(area, pin.current);
+    }
   }
   useLayoutEffect(() => {
     alignPage();
   }, [book, pos]);
+  useLayoutEffect(() => {
+    const area = strip.current;
+    if (!area || !pos.scroll) return;
+    const observer = new ResizeObserver(() => {
+      if (pin.current !== null) return alignPage();
+      const a = anchor.current;
+      if (!a || a.page !== active.current.page) return;
+      const item = area.children[a.page - 1] as HTMLElement | undefined;
+      if (!item || geometry(area, item) === a.geometry) return;
+      area.scrollTop = item.offsetTop + item.offsetHeight * a.fraction - area.clientHeight * 0.48;
+      remember(area, a.page);
+    });
+    observer.observe(area);
+    for (const el of Array.from(area.children)) observer.observe(el);
+    return () => observer.disconnect();
+  }, [book, pos.scroll]);
   useLayoutEffect(() => {
     if (!list.current) return;
     const target = list.current.querySelector<HTMLElement>('[aria-current="true"]');
@@ -234,6 +273,9 @@ export function ComicReader({ project, library, request, episode }: Props) {
   function onScroll() {
     const area = strip.current;
     if (!area || !pos.scroll || pin.current !== null) return;
+    const a = anchor.current;
+    const item = a && (area.children[a.page - 1] as HTMLElement | undefined);
+    if (a && item && a.page === active.current.page && a.geometry !== geometry(area, item)) return;
     const middle = area.scrollTop + area.clientHeight * 0.48;
     let n = 1;
     for (const el of Array.from(area.children)) {
@@ -241,6 +283,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
       n++;
     }
     const page = area.scrollTop + area.clientHeight >= area.scrollHeight - 1 ? count : Math.max(1, n - 1);
+    remember(area, page);
     if (page !== active.current.page) {
       setPanel(undefined);
       setFocus('');
