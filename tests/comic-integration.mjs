@@ -307,6 +307,9 @@ try {
       const line = el.scrollTop + el.clientHeight * 0.48;
       return [...el.children].findIndex((f) => f.offsetTop + f.offsetHeight > line) + 1;
     })).toBe(number);
+    const chapter = page.locator('.comic-chapter[aria-current=true]');
+    await expect(chapter).toContainText('第 ' + number + ' 页');
+    await expect(chapter).toBeInViewport();
     await expect(page.locator('select[aria-label=跳到漫画页]')).toHaveValue(String(number));
     assert.equal(new URLSearchParams(page.url().split('?')[1]).get('page'), String(number));
   }

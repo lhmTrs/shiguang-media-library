@@ -266,9 +266,18 @@ export function ComicReader({ project, library, request, episode }: Props) {
     return () => observer.disconnect();
   }, [book, pos.scroll]);
   useLayoutEffect(() => {
-    if (!list.current) return;
-    const target = list.current.querySelector<HTMLElement>('[aria-current="true"]');
-    if (target) list.current.scrollTop = target.offsetTop - 12;
+    const pane = list.current;
+    if (!pane) return;
+    const target = pane.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!target) return;
+    const reveal = () => {
+      pane.scrollTop = target.offsetTop - 12;
+    };
+    reveal();
+    // Wrapping earlier shots changes the selected shot's offset even without a page turn.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(pane);
+    return () => observer.disconnect();
   }, [book, pos.page, pos.side, focus, source, liveText, panel]);
   function onScroll() {
     const area = strip.current;
