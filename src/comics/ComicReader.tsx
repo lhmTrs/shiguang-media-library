@@ -62,6 +62,14 @@ async function upload(request: Request, path: string, library: string, project: 
   if (result.state === 'upload') result = await request<Result>(path + '/photos/' + sha256, file, 'PUT');
   return { ref: result.ref, proof };
 }
+function pageStep(image: HTMLImageElement, clientX: number, page: number, count: number) {
+  const { left, width } = image.getBoundingClientRect();
+  const x = (clientX - left) / width;
+  if (x >= 0 && x < 0.3 && page > 1) return -1;
+  if (x >= 0.7 && x <= 1 && page < count) return 1;
+  return 0;
+}
+
 export function ComicReader({ project, library, request, episode }: Props) {
   const path = '/comics/projects/' + project;
   const [pos, setPos] = useState(() => readAddress(project));
@@ -642,11 +650,31 @@ export function ComicReader({ project, library, request, episode }: Props) {
                         alt={'第 ' + (i + 1) + ' 页原图'}
                         loading={pos.scroll ? 'lazy' : 'eager'}
                         onLoad={alignPage}
+                        onPointerMove={(e) => {
+                          const image = e.currentTarget;
+                          const step = e.pointerType === 'touch' || e.buttons ? 0 : pageStep(image, e.clientX, i + 1, count);
+                          if (!step) {
+                            delete image.dataset.turn;
+                            return;
+                          }
+                          image.dataset.turn = step < 0 ? 'prev' : 'next';
+                          image.parentElement?.style.setProperty('--hint-y', e.nativeEvent.offsetY + 'px');
+                        }}
+                        onPointerLeave={(e) => {
+                          delete e.currentTarget.dataset.turn;
+                        }}
+                        onClick={(e) => {
+                          if (e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                          const step = pageStep(e.currentTarget, e.clientX, i + 1, count);
+                          if (step) turn(i + 1 + step);
+                        }}
                         src={'/api' + path + '/pages/' + p.id + '/image?libraryId=' + encodeURIComponent(library)}
                         onError={(e) => {
                           e.currentTarget.alt = '原图缺失或已变化，请核对摄影照片';
                         }}
                       />
+                      <ChevronLeft className="comic-hint comic-prev" aria-hidden="true" />
+                      <ChevronRight className="comic-hint comic-next" aria-hidden="true" />
                       {pos.side &&
                         p.panels.map(({ box, shotIds }, j) =>
                           box && shotIds?.length ? (
