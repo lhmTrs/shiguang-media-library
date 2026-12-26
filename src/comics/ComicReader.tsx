@@ -66,6 +66,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
   const path = '/comics/projects/' + project;
   const [pos, setPos] = useState(() => readAddress(project));
   const [book, setBook] = useState<Book>();
+  const [reload, setReload] = useState(0);
   const [editions, setEditions] = useState<Edition[]>([]);
   const [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
@@ -113,6 +114,16 @@ export function ComicReader({ project, library, request, episode }: Props) {
     else history.replaceState(history.state, '', address(project, next));
     setPos(next);
   }
+  function showLatest(page: number) {
+    const route = libraryRoute(location.hash);
+    if (!backup.current || route?.view !== 'comic' || route.project !== project) return;
+    // The history entry we leave should still reopen the edition we were comparing.
+    if (book?.version && active.current.v === undefined) {
+      history.replaceState(history.state, '', address(project, { ...active.current, v: book.version }));
+    }
+    move({ v: undefined, page }, true);
+    setReload((n) => n + 1);
+  }
   function open(book: string, v?: number) {
     move({ book, v, page: 1 }, true);
   }
@@ -123,7 +134,9 @@ export function ComicReader({ project, library, request, episode }: Props) {
       const target = await request<Book>(path + '?book=' + pos.book + '&v=' + v);
       if (before !== address(project, active.current)) return;
       const same = target.pages.findIndex((p) => p.id === current?.id);
-      move({ v, page: same >= 0 ? same + 1 : Math.min(pos.page, target.pages.length) }, true);
+      const page = same >= 0 ? same + 1 : Math.min(pos.page, target.pages.length);
+      if (v === target.latest) showLatest(page);
+      else move({ v, page }, true);
     } catch (e) {
       setNotice((e as Error).message);
     }
@@ -162,7 +175,12 @@ export function ComicReader({ project, library, request, episode }: Props) {
         const r = await request<{ revision: number; editions: Edition[] }>(path + '/index');
         if (!live || id !== seq) return;
         setEditions(r.editions);
-        // Refresh change flags for the pinned edition, never advance it to the newest edition.
+        // No reading position to interrupt when the first edition arrives.
+        if (book?.version === 0 && r.editions.some((e) => e.book === book.book)) {
+          setReload((n) => n + 1);
+          return;
+        }
+        // A reader already comparing pages gets an update prompt, not a forced jump.
         if (book?.version && book.revision !== r.revision) {
           const updated = await request<Book>(path + '?book=' + book.book + '&v=' + book.version);
           if (live && id === seq) setBook((shown) => (shown === book ? updated : shown));
@@ -184,7 +202,6 @@ export function ComicReader({ project, library, request, episode }: Props) {
   }, [path, library, book]);
   useEffect(() => {
     if (!project || !library) return;
-    if (book && book.version === pos.v && book.book === pos.book) return;
     let live = true;
     setError('');
     setBook(undefined);
@@ -199,7 +216,9 @@ export function ComicReader({ project, library, request, episode }: Props) {
       .then((result) => {
         if (!live) return;
         setBook(result);
-        if (result.version && pos.v === undefined) move({ v: result.version });
+        // Only explicit historical links pin a version. A newer book may have fewer pages.
+        if (pos.v === undefined && result.pages.length && active.current.page > result.pages.length)
+          move({ page: result.pages.length });
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -207,7 +226,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
     return () => {
       live = false;
     };
-  }, [path, library, pos.book, pos.v]);
+  }, [path, library, pos.book, pos.v, reload]);
   useEffect(() => {
     if (!pos.side || !liveText || !project) return;
     let live = true;
@@ -325,7 +344,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
     setBusy(true);
     setNotice('');
     try {
-      const saved = await request<Edition>(path, {
+      await request<Edition>(path, {
         book: book.book,
         expectedVersion: restoreFrom.version,
         requestId: crypto.randomUUID(),
@@ -333,7 +352,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
         remove: restoreFrom.pages.length,
         pages: book.pages.map(({ id }) => ({ id })),
       });
-      if (address(project, active.current) === before) move({ v: saved.version }, true);
+      if (address(project, active.current) === before) showLatest(pos.page);
     } catch (e) {
       setNotice((e as Error).message);
     } finally {
@@ -354,7 +373,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
         requestId: crypto.randomUUID(),
         pages: [uploaded],
       });
-      if (address(project, active.current) === before) move({ v: saved.version, page: count + 1 }, true);
+      if (address(project, active.current) === before) showLatest(count + 1);
       else setNotice('已追加至第 ' + saved.version + ' 版');
     } catch (e) {
       setNotice((e as Error).message);
@@ -407,7 +426,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
                   .filter((e) => e.book === pos.book)
                   .map((e) => (
                     <option key={e.version} value={e.version}>
-                      第 {e.version} 版
+                      第 {e.version} 版{e.version === latest ? ' · 最新' : ''}
                     </option>
                   ))}
               </select>
@@ -429,11 +448,13 @@ export function ComicReader({ project, library, request, episode }: Props) {
                 </button>
                 <button
                   onClick={async () => {
+                    const fixed = new URL(location.href);
+                    fixed.hash = address(project, { ...pos, v: book.version });
                     try {
-                      await navigator.clipboard.writeText(location.href);
+                      await navigator.clipboard.writeText(fixed.href);
                       setNotice('已复制本版页链接');
                     } catch {
-                      setNotice('请复制地址栏链接');
+                      window.prompt('请手动复制本版页链接', fixed.href);
                     }
                   }}
                 >

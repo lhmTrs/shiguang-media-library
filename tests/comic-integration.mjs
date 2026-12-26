@@ -362,6 +362,47 @@ try {
   await expect(page.locator('.nav-item[aria-current=page]')).toHaveAttribute('aria-label', '摄影照片');
   await click('漫画分镜');
   await expect(caption).toContainText('第 1 页 / 共 6 页 · 第 5 版');
+  // Opening normally follows the latest edition on refresh. Copying pins the displayed one.
+  await page.locator('select[aria-label=跳到漫画页]').selectOption('4');
+  await expect(caption).toContainText('第 4 页 / 共 6 页 · 第 5 版');
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+    value: async (text) => { window.copiedComic = text; }, configurable: true,
+  }));
+  await click('复制本页');
+  const copied = await page.evaluate(() => window.copiedComic);
+  assert.equal(new URLSearchParams(copied.split('?')[1]).get('v'), '5');
+  await pub(5, [{ id: candidate.pageIds[0] }]);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('查看新版 · 6')).toBeVisible();
+  await expect(caption).toContainText('第 4 页 / 共 6 页 · 第 5 版');
+  await page.reload();
+  await expect(caption).toContainText('第 4 页 / 共 7 页 · 第 6 版');
+  const versionInUrl = () => new URLSearchParams(page.url().split('?')[1]).get('v');
+  assert.equal(versionInUrl(), null);
+  await page.goto(copied);
+  await page.reload();
+  await expect(caption).toContainText('第 4 页 / 共 6 页 · 第 5 版');
+  await click('查看新版 · 6');
+  await expect(caption).toContainText('第 4 页 / 共 7 页 · 第 6 版');
+  assert.equal(versionInUrl(), null);
+  await page.locator('select[aria-label=跳到漫画页]').selectOption('7');
+  await pub(6, [{ id: first.pageIds[0] }], {start: 1, remove: 7});
+  await page.reload();
+  await expect(caption).toContainText('第 1 页 / 共 1 页 · 第 7 版');
+  await page.locator('select[aria-label=整册版本]').selectOption('5');
+  await expect(caption).toContainText('第 1 页 / 共 6 页 · 第 5 版');
+  await page.reload();
+  await expect(caption).toContainText('第 1 页 / 共 6 页 · 第 5 版');
+  assert.equal(versionInUrl(), '5');
+  await click('漫画分镜');
+  await expect(caption).toContainText('第 1 页 / 共 1 页 · 第 7 版');
+  await page.locator('select[aria-label=漫画册]').selectOption('try');
+  await expect(caption).toContainText('第 1 页 / 共 2 页 · 第 1 版');
+  await pub(1, [{ id: first.pageIds[0] }], {book: 'try'});
+  await page.reload();
+  await expect(caption).toContainText('第 1 页 / 共 3 页 · 第 2 版');
+  assert.equal(versionInUrl(), null);
+  console.log('PASS 默认刷新取各册最新、缩页回落、复制和历史链接锁版、重进导航返回最新');
   assert.deepEqual(errors, []);
   console.log('PASS 固定页链接、刷新、格镜互跳、触控板、连续滚动、候选切换、前进后退、跨集收纳');
 } catch (e) {

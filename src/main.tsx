@@ -777,6 +777,7 @@ function App() {
   useFeedbackToast(projectsError, {source: '素材管理'});
   const [activeProject, setActiveProject] = useState("");
   const [projectLibraryId, setProjectLibraryId] = useState("");
+  const [comicVisit, setComicVisit] = useState(0);
   const projectLibrary = useRef("");
   const [projectLocation, setProjectLocation] = useState(emptyProjectLocation);
   const pendingProjectVisit = useRef("");
@@ -1669,7 +1670,9 @@ function App() {
     if(!fromCodexTask)cancelCodexNavigation();
     if (!fromHistory) {
       const target = pendingProjectVisit.current || activeProject || addressProject() || "";
-      const address = libraryAddress(v, target, fromCodexTask);
+      const reopenComic = v === "comic" && view === "comic";
+      const address = reopenComic ? sectionHash(v, target, "") : libraryAddress(v, target, fromCodexTask);
+      if (reopenComic) setComicVisit(n => n + 1);
       if (location.hash !== address) history.pushState({ shiguangView: v }, "", address);
     }
     if (v !== view) {
@@ -2299,7 +2302,7 @@ function App() {
         {ready && <PromptTemplateWorkspace ref={promptWorkspace} active={!specialPage&&view === "promptTemplates"} request={api} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} projects={projects} activeProject={activeProject} onTaskViewing={codexTasks.viewed}/>}
         <ProjectVideoWorkspace namePrefixFor={namePrefixFor} focusVideo={fileTaskVideoFocus} onBusyChange={setProjectVideoBusy} active={view==="projectVideos"} projectId={activeProject} projects={projects} request={api} onProject={selectKnownProject} onStoryboard={()=>navigate("storyboard")}/>
         <ProjectMusicWorkspace active={view==="projectMusic"} projectId={activeProject} projects={projects} request={api}/>
-        {ready && projectsKnown && view === "comic" && <ComicReader key={activeProject} project={activeProject} library={projectLibraryId} episode={projects.find(p=>p.id===activeProject)?.episode_no} request={api}/>}
+        {ready && projectsKnown && view === "comic" && <ComicReader key={activeProject + ":" + comicVisit} project={activeProject} library={projectLibraryId} episode={projects.find(p=>p.id===activeProject)?.episode_no} request={api}/>}
         <ScriptAreaWorkspace active={view==="projectScripts"} projectId={activeProject} projects={projectDirectory?.projects ?? projects} series={projectDirectory?.series ?? []} request={api} registerProjectSwitchGuard={registerScriptSwitchGuard} scriptFocus={scriptFocus}/>
         <StoryboardWorkspace projectsKnown={projectsKnown} projectsError={projectsError} request={api} generationFocus={generationFocus} onTaskViewing={codexTasks.viewed} projects={projects} activeProject={activeProject} onAssets={() => {setProjectAssetFocus(p=>({id:activeProject,request:p.request+1}));navigate("projectAssets");}} onProjects={() => navigate("projects")} active={view === "storyboard"} refreshSeconds={refreshSeconds} appearance={storyboardAppearance} onAppearanceChange={setStoryboardAppearance} onSettings={() => setNavSettings(true)} shotFocus={storyboardShotFocus} onDirtyChange={setStoryboardDirty}/>
         {!ready || ["storyboard", "comic", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic"].includes(view) ? null : view === "projects" ? <>
