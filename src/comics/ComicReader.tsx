@@ -82,6 +82,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
   const pin = useRef<number | null>(pos.page);
   const wheel = useRef({ last: 0, total: 0, turned: false });
   const active = useRef(pos);
+  const followPage = useRef<{ at: Address; id?: string }>();
   const count = book?.pages.length ?? 0;
   const current = book?.pages[pos.page - 1];
   const latest = Math.max(editions.find((e) => e.book === pos.book)?.version ?? 0, book?.latest ?? 0);
@@ -114,32 +115,22 @@ export function ComicReader({ project, library, request, episode }: Props) {
     else history.replaceState(history.state, '', address(project, next));
     setPos(next);
   }
-  function showLatest(page: number) {
+  function changeEdition(v: number | undefined, page: number, id?: string) {
     const route = libraryRoute(location.hash);
     if (!backup.current || route?.view !== 'comic' || route.project !== project) return;
     // The history entry we leave should still reopen the edition we were comparing.
-    if (book?.version && active.current.v === undefined) {
+    if (v === undefined && book?.version && active.current.v === undefined) {
       history.replaceState(history.state, '', address(project, { ...active.current, v: book.version }));
     }
-    move({ v: undefined, page }, true);
+    move({ v, page }, true);
+    followPage.current = { at: active.current, id };
     setReload((n) => n + 1);
   }
   function open(book: string, v?: number) {
     move({ book, v, page: 1 }, true);
   }
-  async function switchVersion(v: number) {
-    // Follow an unchanged page across insertions. Never infer a matching panel after a redraw.
-    const before = address(project, active.current);
-    try {
-      const target = await request<Book>(path + '?book=' + pos.book + '&v=' + v);
-      if (before !== address(project, active.current)) return;
-      const same = target.pages.findIndex((p) => p.id === current?.id);
-      const page = same >= 0 ? same + 1 : Math.min(pos.page, target.pages.length);
-      if (v === target.latest) showLatest(page);
-      else move({ v, page }, true);
-    } catch (e) {
-      setNotice((e as Error).message);
-    }
+  function switchVersion(v: number) {
+    changeEdition(v === latest ? undefined : v, pos.page, current?.id);
   }
   function turn(n: number, id = '', panelIndex?: number) {
     if (n <= 0 || n > count) return;
@@ -216,9 +207,15 @@ export function ComicReader({ project, library, request, episode }: Props) {
       .then((result) => {
         if (!live) return;
         setBook(result);
-        // Only explicit historical links pin a version. A newer book may have fewer pages.
-        if (pos.v === undefined && result.pages.length && active.current.page > result.pages.length)
-          move({ page: result.pages.length });
+        // Resolve a retained page against the edition actually rendered, even if another
+        // release arrived in flight. A fresh navigation must not inherit this target.
+        const follow = followPage.current?.at === active.current ? followPage.current : undefined;
+        followPage.current = undefined;
+        if (result.pages.length && (follow || pos.v === undefined)) {
+          const same = follow?.id ? result.pages.findIndex((p) => p.id === follow.id) : -1;
+          const page = same >= 0 ? same + 1 : Math.min(active.current.page, result.pages.length);
+          if (page !== active.current.page) move({ page });
+        }
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -352,7 +349,7 @@ export function ComicReader({ project, library, request, episode }: Props) {
         remove: restoreFrom.pages.length,
         pages: book.pages.map(({ id }) => ({ id })),
       });
-      if (address(project, active.current) === before) showLatest(pos.page);
+      if (address(project, active.current) === before) changeEdition(undefined, pos.page, current?.id);
     } catch (e) {
       setNotice((e as Error).message);
     } finally {
@@ -367,13 +364,13 @@ export function ComicReader({ project, library, request, episode }: Props) {
     setNotice('');
     try {
       const uploaded = await upload(request, path, library, project, file);
-      const saved = await request<Edition>(path, {
+      const saved = await request<Edition & { pageIds: string[] }>(path, {
         book: book.book,
         expectedVersion: book.version,
         requestId: crypto.randomUUID(),
         pages: [uploaded],
       });
-      if (address(project, active.current) === before) showLatest(count + 1);
+      if (address(project, active.current) === before) changeEdition(undefined, count + 1, saved.pageIds[count]);
       else setNotice('已追加至第 ' + saved.version + ' 版');
     } catch (e) {
       setNotice((e as Error).message);

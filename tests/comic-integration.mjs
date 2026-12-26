@@ -403,6 +403,26 @@ try {
   await expect(caption).toContainText('第 1 页 / 共 3 页 · 第 2 版');
   assert.equal(versionInUrl(), null);
   console.log('PASS 默认刷新取各册最新、缩页回落、复制和历史链接锁版、重进导航返回最新');
+  // Insert twice. The second release lands while the reader is switching to the first.
+  await page.locator('select[aria-label=跳到漫画页]').selectOption('2');
+  await expect(art).toHaveAttribute('src', new RegExp('/' + candidate.pageIds[1] + '/image'));
+  await pub(2, [{ id: first.pageIds[1] }], { book: 'try', start: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('查看新版 · 3')).toBeVisible();
+  await page.route(
+    (url) => url.pathname === '/api/comics/projects/' + projectId && url.search === '?book=try',
+    async (route) => {
+      await pub(3, [{ id: first.pageIds[2] }], { book: 'try', start: 1 });
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await click('查看新版 · 3');
+  await expect(caption).toContainText('第 4 页 / 共 5 页 · 第 4 版');
+  await expect(art).toHaveAttribute('src', new RegExp('/' + candidate.pageIds[1] + '/image'));
+  assert.equal(new URLSearchParams(page.url().split('?')[1]).get('page'), '4');
+  assert.equal(versionInUrl(), null);
+  console.log('PASS 查看新版期间连续插页，按实际展示版的原图 ID 定位');
   assert.deepEqual(errors, []);
   console.log('PASS 固定页链接、刷新、格镜互跳、触控板、连续滚动、候选切换、前进后退、跨集收纳');
 } catch (e) {
