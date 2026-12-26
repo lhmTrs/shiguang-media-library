@@ -254,12 +254,45 @@ try {
   await expect(caption).toContainText('第 5 页 / 共 8 页 · 第 2 版');
   await expect.poll(() => art.evaluate((el) => el.naturalWidth)).toBe(850);
   await expect(page.getByText('暂不展示的说明')).toHaveCount(0);
+  const jump = page.locator('select[aria-label=跳到漫画页]');
+  async function pointAt(fraction, action = 'click', image = art, y = 0.5) {
+    await expect.poll(() => image.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    const r = await image.boundingBox();
+    assert.ok(r);
+    await page.mouse[action](r.x + r.width * fraction, r.y + r.height * y);
+  }
+  const hint = page.locator('.comic-art .comic-next');
+  await pointAt(0.72, 'move');
+  await expect.poll(() => hint.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0);
+  await capture('hover-next');
+  await pointAt(0.68, 'move');
+  await expect(hint).toHaveCSS('opacity', '0');
+  await pointAt(0.32);
+  await pointAt(0.68);
+  await expect(jump).toHaveValue('5');
+  await pointAt(0.72);
+  await expect(caption).toContainText('第 6 页 / 共 8 页 · 第 2 版');
+  await page.reload();
+  await expect(jump).toHaveValue('6');
+  await pointAt(0.28);
+  await expect(jump).toHaveValue('5');
+  for (const [number, fraction] of [['1', 0.1], ['8', 0.9]]) {
+    await jump.selectOption(number);
+    await pointAt(fraction);
+    await expect(jump).toHaveValue(number);
+    await expect(page.locator('.comic-art img')).not.toHaveCSS('cursor', 'pointer');
+  }
+  await jump.selectOption('5');
   await click('对照分镜');
   await page.reload();
   await expect(caption).toContainText('第 5 页 / 共 8 页 · 第 2 版');
   await expect(page.locator('.comic-shots')).toBeVisible();
   await expect.poll(() => art.evaluate((el) => el.naturalWidth)).toBe(850);
   await capture('reader');
+  await pointAt(0.85);
+  await expect(jump).toHaveValue('5');
+  await expect(page.locator('.comic-shot[aria-current=true]')).toContainText('镜 14');
+  await expect(hint).toHaveCSS('opacity', '0');
   await click('第 5 页第 3 格');
   await expect(page.locator('.comic-shot[aria-current=true]')).toContainText('镜 14');
   await page.locator('.comic-shot[aria-current=true]').click();
@@ -314,6 +347,11 @@ try {
     assert.equal(new URLSearchParams(page.url().split('?')[1]).get('page'), String(number));
   }
   const wide = { width: 1440, height: 900 }, narrow = { width: 900, height: 760 };
+  await pointAt(0.1, 'click', art.nth(3), 0.1);
+  await expect(jump).toHaveValue('3');
+  await pointAt(0.9, 'click', art.nth(2), 0.1);
+  await expect(jump).toHaveValue('4');
+  console.log('PASS 点击画面两侧翻页、中间留空、悬停、首尾边界、格子优先与连续阅读');
   await checkResize(4, narrow);
   await checkResize(4, wide);
   await page.locator('.comic-strip').hover();

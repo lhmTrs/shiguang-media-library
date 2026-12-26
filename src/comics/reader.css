@@ -213,6 +213,33 @@
   max-height: none;
   max-width: min(100cqw, 1050px);
 }
+.comic-art img[data-turn] {
+  cursor: pointer;
+}
+.comic-hint {
+  position: absolute;
+  top: clamp(18px, var(--hint-y, 50%), 100% - 18px);
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c-24292c) 55%, transparent);
+  color: var(--c-fff);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.comic-prev {
+  left: 2%;
+}
+.comic-next {
+  right: 2%;
+}
+.comic-art img[data-turn='prev']:hover ~ .comic-prev,
+.comic-art img[data-turn='next']:hover ~ .comic-next {
+  opacity: 0.8;
+}
 .comic-art .comic-box {
   position: absolute;
   padding: 0;
