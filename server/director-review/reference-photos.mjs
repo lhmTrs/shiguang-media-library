@@ -105,14 +105,14 @@ export class ReferencePhotos {
       return {state:'stored',ref};
     }finally{this.pending.delete(hash);}
   }
-  async importPhoto(bytes,hash){
+  async importPhoto(bytes,hash,directory=folder){
     const intake=this.intake;
     if(!intake||intake.libraryId!==this.owner.libraryId())
       fail('REVIEW_STORAGE_UNAVAILABLE','摄影照片收纳未就绪',503);
     if(process.env.MEDIA_READONLY_FILES==='1')fail('REVIEW_READ_ONLY','素材库文件只读',403);
-    try{await intake.createFolder('photo',{name:folder});}
+    try{await intake.createFolder('photo',{name:directory});}
     catch(e){if(e.code!=='FOLDER_EXISTS')throw e;}
-    const target=await intake.prepare({kind:'photo',scope:'library',directory:folder});
+    const target=await intake.prepare({kind:'photo',scope:'library',directory});
     const requestId=randomUUID(),ext=imageFormat(bytes);
     let fileName=hash+'.'+ext;
     // A missing file can still have a catalog entry. Leave that ID intact.

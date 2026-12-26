@@ -74,6 +74,8 @@ export class Projects {
       const hasStoryboard = this.lib.db.kind === 'mysql'
         ? this.lib.db.prepare("SELECT TABLE_NAME name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='storyboard_documents'").get()
         : this.lib.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='storyboard_documents'").get();
+      if (this.lib.comics && this.lib.db.prepare('SELECT id FROM comic_editions WHERE project_id=? LIMIT 1').get(id))
+        throw Object.assign(Error('项目仍有漫画版本，不能永久删除'),{status:409});
       if (hasStoryboard && this.lib.db.prepare('SELECT id FROM storyboard_documents WHERE project_id=?').get(id)) throw Object.assign(Error('项目仍有分镜，不能永久删除'), { status: 409 });
       if(this.lib.storyboardVideos?.sources(id).length)throw Object.assign(Error('项目仍有视频记录，请先在生成视频页面处理；不会自动删除媒体'),{status:409});
       this.lib.storyboardVideos?.removeProject(id);

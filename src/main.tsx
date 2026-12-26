@@ -4,7 +4,8 @@ import {UpdreamTaskEntry} from './updream/UpdreamTaskEntry';
 import {NoticesEntry} from './notices/NoticesEntry';
 import {confirmStoryboardLeave, hasStoryboardLeaveGuard} from './storyboard/leave-guard';
 import {GlobalErrorBoundary, GlobalFeedback, useFeedbackToast} from './global-feedback';
-import { Users, ListMusic, ScrollText } from "lucide-react";
+import { ComicReader } from "./comics/ComicReader";
+import { Users, ListMusic, ScrollText, BookOpen } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { KeywordSearch, KeywordTokens, type SearchMode } from "./KeywordSearch";
@@ -135,7 +136,7 @@ import { hasPastedPath, pastedPath, setServerPlatform, usePlatformWords } from "
 
 const navigationGroups = [
   { id: "find", label: "素材查找", icon: Search, items: ["all", "photo", "video", "sfx", "music", "favorites"] },
-  { id: "design", label: "项目设计和管理", icon: FolderKanban, items: ["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "promptTemplates"] },
+  { id: "design", label: "项目设计和管理", icon: FolderKanban, items: ["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "comic", "promptTemplates"] },
   { id: "manage", label: "素材管理", icon: FolderOpen, items: ["categoryManagement", "tagManagement", "duplicates", "review", "offline", "missing"] },
 ];
 /** 「新样子（试用）」里一次只开一组的两组，以及各自的名字（剪辑时用素材，做漫剧时用项目）。 */
@@ -298,7 +299,7 @@ async function readLibraryIdentity(){return(await establishLocalSession(true)).i
 async function api<T = unknown>(url: string, body?: unknown, method?: string, options?: { signal?: AbortSignal; reviewUploadId?: string }): Promise<T> {
   const verb = (method || (body ? 'POST' : 'GET')).toUpperCase();
   if (url === '/session' && verb === 'GET') return await establishLocalSession() as T;
-  const projectRequest = /^\/(?:projects|project-series|project-scripts|director-review)(?:[/?]|$)/.test(url);
+  const projectRequest = /^\/(?:projects|project-series|project-scripts|comics|director-review)(?:[/?]|$)/.test(url);
   if (projectRequest && libraryIdentityChanged) throw libraryIdentityError();
   const expectedInstance = (await establishLocalSession()).instanceId;
   const assertCurrent = async () => {
@@ -1342,7 +1343,7 @@ function App() {
   const facetQuery = assetParams(1).toString();
   useEffect(() => {
     let live = true;
-    if (["storyboard", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "projectUsage"].includes(view)) return;
+    if (["storyboard", "comic", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "projectUsage"].includes(view)) return;
     const timer = setTimeout(() => {
       void loadTagFacets(new URLSearchParams(facetQuery), api).then(result => {
         if (live) setFilterTags(result.items);
@@ -1375,7 +1376,7 @@ function App() {
    */
   async function refresh(opts: { silent?: boolean; stats?: boolean } = {}) {
     if(opts.stats!==false)void globalStats.refresh();
-    if (["storyboard", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "projectUsage"].includes(view)) return;
+    if (["storyboard", "comic", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "projectUsage"].includes(view)) return;
     if (opts.silent && (backgroundBlocked() || backgroundRequest.current)) return;
     browseRead.current?.abort();
     const controller = new AbortController(); browseRead.current = controller;
@@ -1691,7 +1692,7 @@ function App() {
       setCaptureUnknown(saved?.captureUnknown || false);
       setOnlyFavorites(saved?.onlyFavorites || false);
     }
-    if (["storyboard", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "projectUsage"].includes(v) || view === "projectUsage" && v !== view) pauseAudition();
+    if (["storyboard", "comic", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "projectUsage"].includes(v) || view === "projectUsage" && v !== view) pauseAudition();
     if (v !== "projectAssets") setSeasonSettingsFocus(undefined);
     viewRef.current = v;
     setView(v);
@@ -1817,7 +1818,7 @@ function App() {
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > length + 0.01 || end - start < 0.05) return;
     setInPoint(start); setOutPoint(Math.min(length, end));
   }
-  const libraryView = !["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "promptTemplates", "categoryManagement", "tagManagement", "duplicates", "missing"].includes(view);
+  const libraryView = !["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "comic", "promptTemplates", "categoryManagement", "tagManagement", "duplicates", "missing"].includes(view);
   // Search text stays ephemeral. Avoid restoring its page into unrelated results.
   useCapture('list',(libraryView || view==='missing') && ready && !q && !search,()=>{
     // A second reload before the list response must keep the original selection and preview.
@@ -2011,7 +2012,7 @@ function App() {
   }
   const currentProject = projects.find(project => project.id === activeProject);
   const title =
-    view === "projectVideos" ? "生成视频" : view === "projectMusic" ? "项目音乐" : view === "projectAssets" ? "项目资产" : view === "projectScripts" ? "剧本" : view === "storyboard" ? "分镜设计" : view === "promptTemplates" ? "提示词模板" : view === "projects" ? (paperTrial ? paperItemLabels.projects : "项目") : view === "projectUsage" ? "素材使用" : view === "duplicates" ? "重复音频" : view === "tagManagement"
+    view === "projectVideos" ? "生成视频" : view === "projectMusic" ? "项目音乐" : view === "projectAssets" ? "项目资产" : view === "projectScripts" ? "剧本" : view === "comic" ? "漫画分镜" : view === "storyboard" ? "分镜设计" : view === "promptTemplates" ? "提示词模板" : view === "projects" ? (paperTrial ? paperItemLabels.projects : "项目") : view === "projectUsage" ? "素材使用" : view === "duplicates" ? "重复音频" : view === "tagManagement"
       ? "标签管理"
       : view === "categoryManagement"
         ? "分类管理"
@@ -2047,6 +2048,7 @@ function App() {
     ["projectVideos", "生成视频", Film],
     ["projectMusic", "项目音乐", ListMusic],
     ["storyboard", "分镜设计", Clapperboard],
+    ["comic", "漫画分镜", BookOpen],
     ["promptTemplates", "提示词模板", Sparkles],
     ["favorites", "收藏", Star],
     ["categoryManagement", "分类管理", FolderOpen],
@@ -2183,7 +2185,7 @@ function App() {
                   className={view === value ? "nav-item selected" : "nav-item"} onClick={() => navigate(value)}>
                   <Icon size={19} aria-hidden="true"/>
                   <span>{itemLabel}</span>
-                  {!["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "promptTemplates", "categoryManagement", "tagManagement", "duplicates"].includes(value) && <small>{count(value).toLocaleString()}</small>}
+                  {!["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "comic", "promptTemplates", "categoryManagement", "tagManagement", "duplicates"].includes(value) && <small>{count(value).toLocaleString()}</small>}
                 </button>)}
               </div>
             </section>;
@@ -2253,7 +2255,7 @@ function App() {
             <span className="sgp-path-sep" aria-hidden="true">/</span>
             <span className="sgp-path-page" aria-current="page">{title}</span>
           </nav> : <div className="breadcrumb">
-            {["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "promptTemplates"].includes(view) ? "项目设计和管理" : "素材库"}<span>/</span>
+            {["projects", "projectUsage", "projectAssets", "projectScripts", "projectVideos", "projectMusic", "storyboard", "comic", "promptTemplates"].includes(view) ? "项目设计和管理" : "素材库"}<span>/</span>
             {title}
           </div>}
           <BackgroundReadStatus/>
@@ -2292,14 +2294,15 @@ function App() {
           <AccountEntry auth={cloudAuth} onLogin={openLogin} onWorkspace={openWorkspace} onNotice={setNotice} />
           </div>
         </header>
-        {projectsError && ["projectUsage", "storyboard", "promptTemplates"].includes(view) && <div className="banner error" role="alert"><span>{projectsError}，项目列表未能更新，已有项目保留。</span><button onClick={refreshProjects}>重试项目列表</button></div>}
+        {projectsError && ["projectUsage", "storyboard", "comic", "promptTemplates"].includes(view) && <div className="banner error" role="alert"><span>{projectsError}，项目列表未能更新，已有项目保留。</span><button onClick={refreshProjects}>重试项目列表</button></div>}
         <ProjectAssetWorkspace onOpenScript={() => { setScriptFocus(n => n + 1); navigate("projectScripts"); }} focusProject={projectAssetFocus} openSeasonSettings={seasonSettingsFocus?.projectId === activeProject ? seasonSettingsFocus : undefined} active={view === "projectAssets"} registerProjectSwitchGuard={registerProjectSwitchGuard} request={api} activeProject={activeProject} selectProject={selectKnownProject} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} onOpenShot={target=>{if(!selectKnownProject(target.projectId))return;setStoryboardShotFocus(previous=>({...target,request:(previous?.request??0)+1}));navigate("storyboard");}}/>
         {ready && <PromptTemplateWorkspace ref={promptWorkspace} active={!specialPage&&view === "promptTemplates"} request={api} refreshSeconds={refreshSeconds} onSettings={() => setNavSettings(true)} projects={projects} activeProject={activeProject} onTaskViewing={codexTasks.viewed}/>}
         <ProjectVideoWorkspace namePrefixFor={namePrefixFor} focusVideo={fileTaskVideoFocus} onBusyChange={setProjectVideoBusy} active={view==="projectVideos"} projectId={activeProject} projects={projects} request={api} onProject={selectKnownProject} onStoryboard={()=>navigate("storyboard")}/>
         <ProjectMusicWorkspace active={view==="projectMusic"} projectId={activeProject} projects={projects} request={api}/>
+        {ready && projectsKnown && view === "comic" && <ComicReader key={activeProject} project={activeProject} library={projectLibraryId} episode={projects.find(p=>p.id===activeProject)?.episode_no} request={api}/>}
         <ScriptAreaWorkspace active={view==="projectScripts"} projectId={activeProject} projects={projectDirectory?.projects ?? projects} series={projectDirectory?.series ?? []} request={api} registerProjectSwitchGuard={registerScriptSwitchGuard} scriptFocus={scriptFocus}/>
         <StoryboardWorkspace projectsKnown={projectsKnown} projectsError={projectsError} request={api} generationFocus={generationFocus} onTaskViewing={codexTasks.viewed} projects={projects} activeProject={activeProject} onAssets={() => {setProjectAssetFocus(p=>({id:activeProject,request:p.request+1}));navigate("projectAssets");}} onProjects={() => navigate("projects")} active={view === "storyboard"} refreshSeconds={refreshSeconds} appearance={storyboardAppearance} onAppearanceChange={setStoryboardAppearance} onSettings={() => setNavSettings(true)} shotFocus={storyboardShotFocus} onDirtyChange={setStoryboardDirty}/>
-        {!ready || ["storyboard", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic"].includes(view) ? null : view === "projects" ? <>
+        {!ready || ["storyboard", "comic", "promptTemplates", "projectAssets", "projectScripts", "projectVideos", "projectMusic"].includes(view) ? null : view === "projects" ? <>
           {directoryError && <div className="banner error" role="alert"><span>{directoryError}</span>{projectLibraryId && <button onClick={refreshProjects}>重试项目目录</button>}</div>}
           {projectDirectory ? <ProjectFolders {...projectFolderSeasonActions} projects={projectDirectory.projects} series={projectDirectory.series}
             seriesChanged={refreshProjects} activeId={activeProject} select={selectKnownProject}
