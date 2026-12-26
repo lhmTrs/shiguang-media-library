@@ -73,6 +73,7 @@ import {protectManagedRoots} from './file-intake/root-policy.mjs';
 import {IntakeNative} from './file-intake/native.mjs';
 import {fileIntakeRouter} from './file-intake/router.mjs';
 import {createStoryboardVideo} from "./storyboard-video/index.mjs";
+import { comicRouter } from "./comics/router.mjs";
 import { DirectorReview } from "./director-review/store.mjs";
 import { directorReviewRouter } from "./director-review/router.mjs";
 import { createStoryboardModule } from "./storyboard/router.mjs";
@@ -398,6 +399,7 @@ const ordinaryJson = express.json({ limit: "256kb" });
 app.use((req, res, next) => {
   const pathname = req.url.split("?")[0];
   if(pathname==='/api/project-scripts'||pathname.startsWith('/api/project-scripts/'))return next();
+  if(pathname.startsWith('/api/comics/'))return next();
   if(pathname==='/api/director-review'||pathname.startsWith('/api/director-review/'))return next();
   if(pathname==='/api/project-videos'||pathname.startsWith('/api/project-videos/')||pathname==='/api/concierge'||pathname.startsWith('/api/concierge/'))return next();
   if (pathname.startsWith("/api/cloud-management/audio-maintenance/")) res.setHeader("Cache-Control", "no-store");
@@ -562,6 +564,7 @@ app.use('/api/file-intake',fileIntakeRouter(fileIntake,intakeNative,{sendMedia,w
 const directorReviewActivity=fn=>uploadHost.track(fn);
 const directorReview=new DirectorReview(projectVideos,{managedIntake,libraryId:()=>mysqlStorage.sourceId,activity:directorReviewActivity});
 storyboard.store.reviewOwner=directorReview;
+app.use("/api/comics",comicRouter(storyboard.store,directorReview));
 app.use("/api/director-review",directorReviewRouter(directorReview,{sendMedia,activity:directorReviewActivity}));
 app.use("/api/project-videos",projectVideoRouter(projectVideos,{sendMedia,rememberTarget:target=>intakePreferences.remember([target]),withActivity:fn=>uploadHost.track(fn)}));
 app.use("/api/project-music",projectMusicRouter(projectMusic,{sendMedia,withActivity:fn=>uploadHost.track(fn),folders:projectMusicFolders}));
@@ -1530,7 +1533,7 @@ if (process.env.NODE_ENV === "production") {
 }
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  if (["ASSET_IS_ALIAS", "MERGE_HISTORY_RETAINED"].includes(error.code)) return res.status(409).json({ error: error.message, code: error.code, ...(error.code === "ASSET_IS_ALIAS" ? { canonicalAssetId: error.canonicalAssetId } : {}) });
+  if (["ASSET_IS_ALIAS", "MERGE_HISTORY_RETAINED", "COMIC_EDITION_RETAINED"].includes(error.code)) return res.status(409).json({ error: error.message, code: error.code, ...(error.code === "ASSET_IS_ALIAS" ? { canonicalAssetId: error.canonicalAssetId } : {}) });
   console.error(error.message);
   res
     .status(400)

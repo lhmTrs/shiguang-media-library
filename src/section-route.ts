@@ -50,6 +50,15 @@ function suffix<V extends View>(view: V, section: Section<V>) {
 export function sectionHash(view: string, project: string, hash = location.hash) {
   const base = viewHash(view, project);
   const route = libraryRoute(hash);
+  if (view === 'comic' && route?.view === view && route.project === project && hash.includes('?')) {
+    const input = new URLSearchParams(hash.slice(hash.indexOf('?') + 1));
+    const safe = new URLSearchParams();
+    for (const key of ['book', 'v', 'page', 'mode', 'side']) {
+      const value = input.get(key);
+      if (value && /^[a-z0-9_-]{1,64}$/.test(value)) safe.set(key, value);
+    }
+    return base + (safe.size ? '?' + safe : '');
+  }
   if (route?.view !== view || !Object.hasOwn(tabs, view) || !hash.includes('?')) return base;
   const section = parse(view as View, hash);
   // Switching episodes keeps the tab, never the old episode's document.

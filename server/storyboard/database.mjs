@@ -7,7 +7,8 @@ import {creativeReferenceSlots} from './asset-references.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { STORYBOARD_TABLES, storyboardSchema } from './db-schema.mjs';
+import { validateComicBackup } from '../comics/book.mjs';
+import { COMIC_TABLES, STORYBOARD_TABLES, storyboardSchema } from './db-schema.mjs';
 import { parseInitialization, bindInitialization } from './import.mjs';
 import { blankAsset, canonical, digest, fault, idOK, normalize } from '../project-assets/model.mjs';
 import * as M from './shared/model.mjs';
@@ -318,7 +319,11 @@ export class StoryboardDatabase {
   // Shares its caller's transaction, including the creative/script/video snapshots.
   backupInTransaction() {const tables=Object.fromEntries(Object.keys(STORYBOARD_TABLES).map(t=>[t,this.db.prepare(`SELECT * FROM ${t} ORDER BY id`).all()])), creative=this.assets.backupInTransaction(), director=reviewBackup(this.db), data={tables,creative,...(director===undefined?{}:{director_review:director}),...(this.history.ready()?{change_history:this.history.snapshot()}:{}),...(this.videos?{video_preview:this.videos.snapshot()}:{})}; return {format:'shiguang-storyboard-backup',schema_version:1,...data,checksum:digest(data)};}
   validateBackup(input) {
-    if(!input || input.format!=='shiguang-storyboard-backup' || input.schema_version!==1 || digest({tables:input.tables,creative:input.creative,...(Object.hasOwn(input,'director_review')?{director_review:input.director_review}:{}),...(Object.hasOwn(input,'change_history')?{change_history:input.change_history}:{}),...(Object.hasOwn(input,'video_preview')?{video_preview:input.video_preview}:{})})!==input.checksum || canonical(Object.keys(input.tables??{}).sort())!==canonical(Object.keys(STORYBOARD_TABLES).sort())) throw fault('分镜备份格式或摘要无效');
+    // Older signed exports predate both tables. Verify the original bytes first.
+    const legacy=input?.tables && Object.keys(COMIC_TABLES).every(t=>!Object.hasOwn(input.tables,t));
+    const expectedTables=Object.keys(STORYBOARD_TABLES).filter(t=>!legacy||!Object.hasOwn(COMIC_TABLES,t));
+    if(!input || input.format!=='shiguang-storyboard-backup' || input.schema_version!==1 || digest({tables:input.tables,creative:input.creative,...(Object.hasOwn(input,'director_review')?{director_review:input.director_review}:{}),...(Object.hasOwn(input,'change_history')?{change_history:input.change_history}:{}),...(Object.hasOwn(input,'video_preview')?{video_preview:input.video_preview}:{})})!==input.checksum || canonical(Object.keys(input.tables??{}).sort())!==canonical(expectedTables.sort())) throw fault('分镜备份格式或摘要无效');
+    if(legacy)input={...input,tables:{...input.tables,comic_pages:[],comic_editions:[]}};
     const creative = this.assets.validateBackup(input.creative), projects = byId(creative.projects);
     const creativeTables = creative.tables;
     const referenceRows = {
@@ -335,6 +340,7 @@ export class StoryboardDatabase {
       }
     }
     const seriesByEpisode = new Map((creative.project_series?.project_series_members ?? []).map(row => [row.id, row.series_id]));
+    try{validateComicBackup(input.tables,projects);}catch{throw fault('漫画版本、页面或项目归属无效');}
     const tables=input.tables,docs=new Map(),projectIds=new Set();
     if(tables.storyboard_schema.length!==1||tables.storyboard_schema[0].id!=='storyboard'||tables.storyboard_schema[0].version!==1) throw fault('备份分镜 schema 无效');
     const manifests=new Map();
