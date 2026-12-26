@@ -8,6 +8,7 @@ import {
 import {FramePlayer, frameCallbackSupported, type FramePlayerHandle, type PlayerPosition} from './FramePlayer';
 import {firstFrameFrom, formatFrame, formatTime, frameAt, frameCount, frameStart, nearestCut, normalizeTimeline, resolutionAt, resolveSegments, videoEnd, type ResolvedSegment} from './frame-model.mjs';
 import {useShotThumbnails} from './shotThumbnails';
+import type {BlindStatus} from './contract';
 import {ReviewPanel} from './ReviewPanel';
 import {versionPath} from './reviewClient';
 import {pages, type SavedNote} from './reviewModel';
@@ -289,13 +290,38 @@ export function DirectorDesk({video, api, initial, onSaved, marksFor, storageErr
   const cutTarget = timeline && segments.length ? nearestCut(segments, position.frame ?? frameAt(timeline, position.time)) : -1;
 
   const [chosen, setChosen] = useState('');
+  const [blindChange,setBlindChange]=useState<{version:string;status:BlindStatus}|null>(null);
   const [saved, setSaved] = useState<SavedNote[]>([]);
   const [notesReady, setReady] = useState(false), [noteError, setNoteError] = useState('');
   const [readKey, readAgain] = useState(0);
   const review = compare ? data?.review : null, client = data?.client;
+  const blind=blindChange&&blindChange.version===status?.contentVersionId?blindChange.status:review?.blind;
+  const sealed=blind?.state==='collecting';
+  const changeBlind=(next:BlindStatus)=>{
+    if(!status?.contentVersionId)return;
+    setBlindChange({version:status.contentVersionId,status:next});
+    if(next.state!==blind?.state||next.followCount!==blind?.followCount){setSaved([]);setReady(false);readAgain(k=>k+1);}
+  };
+  useEffect(()=>{
+    const v=status?.contentVersionId;
+    if(!client||!v||!blind)return;
+    const controller=new AbortController();
+    let reading=false;
+    const check=async()=>{
+      if(reading||document.hidden)return;
+      reading=true;
+      try{
+        const next=await client.get<BlindStatus>(versionPath(video,v)+'/blind',controller.signal);
+        if(!controller.signal.aborted&&JSON.stringify(next)!==JSON.stringify(blind))changeBlind(next);
+      }catch{/* Explicit refresh in the panel reports errors. Never reveal on failure. */}finally{reading=false;}
+    };
+    const timer=window.setInterval(check,sealed?5000:15000);
+    window.addEventListener('focus',check);
+    return ()=>{controller.abort();clearInterval(timer);window.removeEventListener('focus',check);};
+  },[client,blind,status?.contentVersionId]);
   useEffect(() => {
     setSaved([]); setReady(false); setNoteError('');
-    if (!client || !review || !status?.contentVersionId || status.notes !== 'ready') return;
+    if (sealed || !client || !review || !status?.contentVersionId || status.notes !== 'ready') return;
     const controller = new AbortController();
     const version = status.contentVersionId;
     pages<SavedNote>(client, versionPath(video, version) + '/notes', controller.signal, review.mapping.id).then(list => {
@@ -304,7 +330,7 @@ export function DirectorDesk({video, api, initial, onSaved, marksFor, storageErr
       setSaved(list.sort((a, b) => seconds(a.capture.time) - seconds(b.capture.time))); setReady(true);
     }).catch(e => { if (!controller.signal.aborted) setNoteError(e.message); });
     return () => controller.abort();
-  }, [review, client, status?.contentVersionId, status?.notes, readKey]);
+  }, [review, client, status?.contentVersionId, status?.notes, readKey,sealed]);
 
   const mark = () => {
     const p = positionRef.current, exact = compare && p.exact && p.frame !== null;
@@ -410,14 +436,14 @@ export function DirectorDesk({video, api, initial, onSaved, marksFor, storageErr
     <>
       {review && client && <ReviewPanel key={status!.contentVersionId} data={data} video={video} frame={position.exact ? position.frame : null} total={total} seek={userSeekFrame} jump={userSeekTime}
         marks={marks.current} onSaved={onSaved} refresh={() => { setLoopRange(null); setCutRunning(false); setChosen(''); refreshVersion.current = status!.contentVersionId; reopen(); }} chosen={chosen} setChosen={setChosen}
-        notes={saved} notesReady={notesReady} reloadNotes={() => readAgain(k => k + 1)}/>}
+        blind={blind} onBlind={changeBlind} notes={sealed?[]:saved} notesReady={notesReady} reloadNotes={() => readAgain(k => k + 1)}/>}
       {review && noteError && <p role="alert">{noteError} <button onClick={() => readAgain(k => k + 1)}>重新读取批注</button></p>}
       {review && <details className="dd-shared"><summary>当次提交全文与机位图</summary>
         <pre>{data.wholePrompt?.text ?? '缺实发原文'}</pre>
         {review.snapshot?.wholeClipIntent && <p>{review.snapshot.wholeClipIntent}</p>}
         {data.shots.map(s => <Images key={s.shotKey} title={'镜 ' + s.number + ' 机位图'} items={s.cameraMaps} onOpenImage={handleOpenImage}/>)}
       </details>}
-      {(!review || notesReady) && notesBlock(activeListForNotes)}
+      {!sealed && (!review || notesReady) && notesBlock(activeListForNotes)}
     </>
   ) : null;
 

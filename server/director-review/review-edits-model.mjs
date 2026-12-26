@@ -96,6 +96,11 @@ export function resolveContext(mapping,snapshot,timing,clock) {
   return {mappingId:mapping.id,segmentIds:hits.map(s=>s.id).filter(Boolean),designShotIds,state,precision};
 }
 
+// Legacy agent clients sign the text. This is attribution, not authentication.
+export function signedAuthor(value) {
+  const name=/^(Codex|Gemini|Claude)｜/.exec(value)?.[1];
+  return name?{kind:'agent',actorId:'signed-'+name.toLowerCase(),displayName:name}:localReviewer;
+}
 export function noteText(input) {
   return {kind:choice(input.kind,['marker','observation','judgment'],'kind'),
     text:text(input.text,'text',20000),

@@ -91,7 +91,13 @@ export type SegmentDto = {
 };
 export type MappingDto = {id: string | null; revision: number; snapshotId: string | null; timingRevision: string | null; segments: SegmentDto[]; shotCoverage: {status:string;designShotId:string}[]};
 
+export type BlindStatus = {
+  state:'idle'|'collecting'|'incomplete'|'released';
+  participants?:{name:string;submitted:boolean}[];
+  stopReason?:string|null;followCount?:number;
+};
 export type NoteDto = {
+  blind?:{stage:'first'|'follow';reason:string|null};
   id: string; clientNoteId: string; kind: 'marker' | 'observation' | 'judgment'; text: string;
   category: null | 'storyboard' | 'prompt' | 'generation' | 'unclear';
   author: Actor; createdAt: number;
@@ -116,6 +122,7 @@ export type CurrentContext = {
 };
 /** GET V/workspace。notices 是字符串代码数组（REVIEW_SNAPSHOT_MISSING 等）。 */
 export type WorkspaceDto = {
+  blind?:BlindStatus;
   contentVersion: {id: string; sha256: string};
   snapshotSummary: SnapshotSummary | null;
   timing: TimingDto;

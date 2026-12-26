@@ -3,15 +3,17 @@ import {versionPath} from './reviewClient';
 import {noteText,pages,type SavedNote} from './reviewModel';
 import {Cuts,Originals} from './ReviewEditors';
 import {formatTime} from './frame-model.mjs';
-import {seconds} from './desk-adapter.mjs';
+import {BlindReview} from './BlindReview';
+import type {BlindStatus} from './contract';
+import {noteByline,seconds} from './desk-adapter.mjs';
 import type {DeskData,DeskVideo,ReviewMark} from './types';
 import type {MappingDto,SnapshotDto,SnapshotSummary} from './contract';
 
 type Props={data:DeskData;video:DeskVideo;frame:number|null;total:number;seek:(frame:number)=>void;jump:(time:number)=>void;
   marks:ReviewMark[];onSaved:(id:string)=>void;refresh:()=>void;chosen:string;setChosen:(id:string)=>void;
-  notes:SavedNote[];notesReady:boolean;reloadNotes:()=>void;};
+  blind?:BlindStatus;onBlind:(status:BlindStatus)=>void;notes:SavedNote[];notesReady:boolean;reloadNotes:()=>void;};
 const message=(e:unknown)=>e instanceof Error?e.message:'操作失败，请重新核对。';
-export function ReviewPanel({data,video,frame,total,seek,jump,marks,onSaved,refresh,chosen,setChosen,notes,notesReady,reloadNotes}:Props){
+export function ReviewPanel({data,video,frame,total,seek,jump,marks,onSaved,refresh,chosen,setChosen,blind,onBlind,notes,notesReady,reloadNotes}:Props){
   const client=data.client!,version=data.status.contentVersionId!,V=versionPath(video,version);
   const {snapshot,mapping}=data.review!;
   const [panel,show]=useState('');
@@ -20,11 +22,13 @@ export function ReviewPanel({data,video,frame,total,seek,jump,marks,onSaved,refr
   const [editing,setEditing]=useState<SavedNote|null>(null);
   const [history,setHistory]=useState<SavedNote[]>([]),[originals,setOriginals]=useState<SnapshotDto[]>([]);
   const [maps,setMaps]=useState<MappingDto[]>([]),[copy,setCopy]=useState('');
+  const sealed=blind?.state==='collecting';
+  useEffect(()=>{if(sealed){setHistory([]);setMaps([]);setCopy('');setEditing(null);show('');}},[sealed]);
   const mark=marks.find(m=>m.id===chosen);
   const alive=useRef(true);
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
   const root=useRef<HTMLDivElement>(null);
-  useEffect(()=>{if(chosen){show('批注');setEditing(null);setHistory([]);root.current?.scrollIntoView({block:'nearest'});}},[chosen]);
+  useEffect(()=>{if(chosen&&!sealed){show('批注');setEditing(null);setHistory([]);root.current?.scrollIntoView({block:'nearest'});}},[chosen]);
   async function act(task:()=>Promise<void>){
     if(busy)return;
     setBusy(true);setError('');setInfo('');
@@ -86,16 +90,17 @@ export function ReviewPanel({data,video,frame,total,seek,jump,marks,onSaved,refr
   }
   const buttons=['批注','当次资料','校正切点','历史'];
   return <div ref={root} className="dd-review">
-    <div className="dd-review-bar">{buttons.map(name=><button key={name} disabled={busy||data.status.notes!=='ready'&&name!=='当次资料'} aria-pressed={panel===name} onClick={()=>toggle(name)}>{name}</button>)}
+    {blind&&<BlindReview status={blind} path={V} client={client} version={version} frame={frame} total={total} onChange={onBlind}/>}
+    {!sealed&&<div className="dd-review-bar">{buttons.map(name=><button key={name} disabled={busy||data.status.notes!=='ready'&&name!=='当次资料'} aria-pressed={panel===name} onClick={()=>toggle(name)}>{name}</button>)}
       <button disabled={busy||!notesReady} onClick={()=>void act(async()=>{
         const text=noteText(video.name,version,snapshot,notes);
         try {await navigator.clipboard.writeText(text);setInfo('已复制全片 '+notes.length+' 条记录。');setCopy('');}
         catch {setCopy(text);setInfo('可选中下方文字复制。');}
       })}>复制意见</button>
-    </div>
+    </div>}
     {busy&&<p role="status">正在核对…</p>}{info&&<p role="status">{info}</p>}
-    {error&&<p role="alert">{error}</p>}{copy&&<textarea readOnly onFocus={e=>e.target.select()} value={copy}/>}
-    {panel&&<fieldset disabled={busy} className="dd-editor">
+    {error&&<p role="alert">{error}</p>}{!sealed&&copy&&<textarea readOnly onFocus={e=>e.target.select()} value={copy}/>}
+    {!sealed&&panel&&<fieldset disabled={busy} className="dd-editor">
       {panel==='当次资料'&&<Originals key={V} {...common} video={video} snapshot={snapshot}/>}
       {panel==='校正切点'&&((replacement||snapshot)&&total&&data.status.timingRevision?<>
         {replacement&&<p>正在为新补录的 v{replacement.revision} 重新对应。保留原来的帧范围，请逐段重新指明对应镜号。保存后才会切换原文。</p>}
@@ -123,10 +128,10 @@ export function ReviewPanel({data,video,frame,total,seek,jump,marks,onSaved,refr
         </form>}
         <h3>全片记录 · {notesReady?notes.length:'读取中'}</h3>
         {notes.map(n=><div key={n.id} className="dd-review-line">
-          <button onClick={()=>jump(seconds(n.capture.time))}>{formatTime(seconds(n.capture.time))}</button> {n.author.displayName}
+          <button onClick={()=>jump(seconds(n.capture.time))}>{formatTime(seconds(n.capture.time))}</button> <strong className={n.author.kind==='agent'?'dd-blind-author':undefined}>{noteByline(n)}</strong>
           {n.currentResolution.changedSinceCapture&&<span className="dd-tag" data-tone="warn">归属已变 · {n.capture.designShotIdsAtCapture.map(id=>snapshot?.designShots.find(s=>s.id===id)?.shotNumber||id).join('+')||'未对应'} → {n.currentResolution.designShotIds.map(id=>snapshot?.designShots.find(s=>s.id===id)?.shotNumber||id).join('+')||'未对应'}</span>}
           <span className="dd-muted"> · {n.kind==='observation'?'实片观察':n.kind==='judgment'?'原因判断':'批注'} · {n.currentResolution.designShotIds.map(id=>snapshot?.designShots.find(s=>s.id===id)?.shotNumber||id).join('+')||'未对应'}</span>
-          <p>{n.text||'（未写原话）'}</p>
+          <p>{n.text||'（未写原话）'}</p>{n.blind?.reason&&<p className="dd-muted">复核原因 · {n.blind.reason}</p>}
           {n.author.kind==='user'&&<button onClick={()=>{setChosen('');setEditing(n);setHistory([]);}}>修订原话</button>}
           <button onClick={()=>void act(async()=>setHistory(await pages<SavedNote>(client,V+'/notes/'+n.id+'/revisions')))}>查看历次原话</button>
           {history.filter(h=>h.id===n.id).map(h=><p key={h.revision}>v{h.revision} · {h.text||'（未写原话）'}</p>)}

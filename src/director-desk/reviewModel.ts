@@ -1,6 +1,6 @@
 import type {ByteRange, FramesPage, MappingDto, NoteDto, SnapshotDto, Time} from './contract';
 import type {ReviewClient} from './reviewClient';
-import {seconds} from './desk-adapter.mjs';
+import {noteByline,seconds} from './desk-adapter.mjs';
 import {formatTime} from './frame-model.mjs';
 
 export type SavedNote=NoteDto & {
@@ -86,7 +86,7 @@ export function noteText(name:string,version:string,snapshot:SnapshotDto|null,no
     const list=notes.filter(n=>n.kind===kind).map(n=>{
       const r=n.currentResolution,ids=r.designShotIds.map(id=>titles.get(id)??id).join('+')||'未对应';
       const changed=r.changedSinceCapture?'（打点时 '+(n.capture.designShotIdsAtCapture.map(id=>titles.get(id)??id).join('+')||'未对应')+'）':'';
-      return [formatTime(seconds(n.capture.time)),ids+changed,n.author.displayName,n.text||'（未写原话）'].join('  ');
+      return [formatTime(seconds(n.capture.time)),ids+changed,noteByline(n),n.text||'（未写原话）',...(n.blind?.reason?['复核原因 · '+n.blind.reason]:[])].join('  ');
     });
     return ['批注原话','实片观察','原因判断'][i]+'\n'+(list.join('\n')||'无');
   })].join('\n\n');

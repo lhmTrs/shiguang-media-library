@@ -384,3 +384,12 @@ test('【2】第二步之后按回执里的 timingRevision 读 V/timing（不带
   assert.ok(transport.stats.gets.some(p => /\/timing\?timingRevision=timing-0001$/.test(p)));
   assert.ok(transport.stats.gets.filter(p => p.includes('/frames?')).every(p => p.includes('timingRevision=timing-0001')));
 });
+
+test('legacy bylines are display hints only and cannot replace an invited author',async()=>{
+  const {noteByline}=await import('../src/director-desk/desk-adapter.mjs');
+  const old={text:'Gemini｜记录',author:{kind:'user',displayName:'本机用户'}};
+  assert.equal(noteByline(old),'Gemini（原文署名）');
+  assert.equal(noteByline({...old,text:'请看 Gemini｜记录'}),'本机用户');
+  assert.equal(noteByline({...old,author:{kind:'agent',displayName:'Codex'},blind:{stage:'first'}}),'Codex · 首轮');
+  assert.equal(old.author.displayName,'本机用户');
+});

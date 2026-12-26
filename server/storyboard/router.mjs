@@ -25,7 +25,15 @@ export function createStoryboardModule({ dataDir, lib, projectAssets }) {
   router.get('/schema', (_req, res) => res.json(schema));
   router.get('/initialization-schema', (_req,res) => res.sendFile(fileURLToPath(new URL('./initialization.schema.json',import.meta.url))));
   if (lib) {
-    router.get('/backup', route(async (_req,res) => res.json(store.backup())));
+    router.get('/backup', route(async (_req,res) => {
+      const data=store.backup();
+      // This download includes all note revisions and request receipts.
+      if(data.director_review?.director_review_requests?.some(row=>{
+        const r=JSON.parse(row.data_json);
+        return r.operation==='blind.round'&&!r.closedAt;
+      })) return res.status(423).json({message:'独立盲审进行中，结束后可下载完整分镜备份。'});
+      res.json(data);
+    }));
     router.post('/restore', route(async (req,res) => res.json(await store.restore(req.body))));
     router.get('/legacy/projects', route(async (_req,res) => res.json(await legacy.list())));
     router.get('/legacy/projects/:id', route(async (req,res) => res.json(await legacy.read(req.params.id))));

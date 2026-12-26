@@ -1,3 +1,4 @@
+import {assertOpen,neutralMapping,round,roundActive,publicRound} from './blind.mjs';
 import {ReferencePhotos} from './reference-photos.mjs';
 import {imageSource,refKey,readReviewImage} from './images.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -148,6 +149,7 @@ export class DirectorReview {
   requestId(p,s,v,op,requestId) {return stableId([p,s,v,op,uuid(requestId,'requestId')]);}
   receipt(p,s,v,op,requestId) {
     this.scope(p,s);
+    if(v&&op!=='snapshot.append')assertOpen(this,p,s,v);
     const row=this.row(REQUESTS,p,s,this.requestId(p,s,v,op,requestId));
     if(!row) missing();
     const r=payload(row);
@@ -315,6 +317,7 @@ export class DirectorReview {
     const by=actor(input.actor,{kind:'user',actorId:'local-user',displayName:'本机用户'});
     return this.write(p,()=>{
       if(this.source(p,s).revision!==entry.sourceRevision) changed();
+      assertOpen(this,p,s,v);
       const duplicate=this.replay(this.row(REQUESTS,p,s,id),input);
       if(duplicate) return {...duplicate,replayed:true};
       const now=this.snapshots(p,s,v);
@@ -351,13 +354,14 @@ export class DirectorReview {
       const view=ready?this.edits.view(p,s,v):{
         mapping:emptyMapping(),snapshot:active?payload(this.row(SNAPSHOTS,p,s,active)):null,timing:latestTiming};
       const {mapping,timing}=view;
+      const blind=round(this,p,s,v);
       const snapshot=view.snapshot?this.projectSnapshot(view.snapshot,p,s,v):null;
       const context=resolveContext(mapping,snapshot,timing,clock);
       const shot=context.designShotIds.length===1&&context.state!=='ambiguous'?
         snapshot?.designShots.find(x=>x.id===context.designShotIds[0])??null:null;
       return {contentVersion:{...this.versionDTO(version,entry),snapshotState:snapshot?.verificationState??'missing'},
         snapshotSummary:snapshot?summary(snapshot):null,
-        timing,mapping,notes:ready?this.edits.workspaceNotes(p,s,v,view,context):noNotes(),
+        timing,mapping:roundActive(blind)?neutralMapping(mapping):mapping,blind:publicRound(blind),notes:ready?this.edits.workspaceNotes(p,s,v,view,context):noNotes(),
         currentContext:{...shotContext(snapshot,shot),resolution:context.state,
           segmentIds:context.segmentIds,designShotIds:context.designShotIds,precision:context.precision},
         notices:[...(snapshot?[]:['REVIEW_SNAPSHOT_MISSING']),

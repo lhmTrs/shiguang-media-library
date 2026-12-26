@@ -89,7 +89,7 @@ export type DeskStatus = {
 
 export type DeskData = {
   client?: import('./reviewClient').ReviewClient;
-  review?: {snapshot:import('./contract').SnapshotDto|null;mapping:import('./contract').MappingDto};
+  review?: {blind?:import('./contract').BlindStatus;snapshot:import('./contract').SnapshotDto|null;mapping:import('./contract').MappingDto};
   source: DeskSource;
   pendingReason?: string;
   status: DeskStatus;
