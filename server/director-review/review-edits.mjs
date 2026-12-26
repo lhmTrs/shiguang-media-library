@@ -1,3 +1,5 @@
+import {assertOpen,roundActive,round} from './blind.mjs';
+import {signedAuthor} from './review-edits-model.mjs';
 import {canonical} from '../project-assets/model.mjs';
 import {choice,compareTime,counter,digest,fail,invalid,object,stableId,uuid} from './model.mjs';
 import {REVIEW_BASE_TABLES,REVIEW_EDIT_TABLES} from './schema.mjs';
@@ -38,6 +40,7 @@ export class ReviewEdits {
     const id=this.review.requestId(p,s,v,operation,input.requestId);
     const hashInput={...input,...extra};
     return this.review.write(p,()=>{
+      assertOpen(this.review,p,s,v);
       const receipt=this.review.replay(this.review.row(REQUESTS,p,s,id),hashInput);
       if(receipt) return {...receipt,replayed:true};
       const result=apply();
@@ -140,6 +143,7 @@ export class ReviewEdits {
     this.record(HISTORY,p,s,v,stableId([note.id,note.revision]),note.revision,now,note);
   }
   async addNote(p,s,v,input) {
+    assertOpen(this.review,p,s,v);
     if(input?.capture?.backfill!==undefined){
       this.require(p,s,v);
       const key=this.review.requestId(p,s,v,'note.append',input.requestId);
@@ -153,7 +157,7 @@ export class ReviewEdits {
       if(this.review.row(NOTES,p,s,id)) fail('REVIEW_NOTE_ID_CONFLICT','此打点已保存',409,{noteId:id});
       const capture=this.captured(p,s,v,input.capture),now=Date.now();
       const note={id,clientNoteId:input.clientNoteId,contentVersionId:v,revision:1,...noteText(input),
-        author:localReviewer,createdAt:now,updatedAt:now,capture,selectedDesignShotIds:capture.selectedDesignShotIds};
+        author:signedAuthor(input.text),createdAt:now,updatedAt:now,capture,selectedDesignShotIds:capture.selectedDesignShotIds};
       this.record(NOTES,p,s,v,id,note.revision,now,note);
       this.historyRow(p,s,v,note,now);
       return {note:this.projected(note,this.view(p,s,v))};
@@ -163,6 +167,7 @@ export class ReviewEdits {
     uuid(id,'noteId');
     return this.mutable(p,s,v,'note.revise',input,['expectedRevision','kind','text','category','selectedDesignShotIds'],()=>{
       const prior=this.row(NOTES,p,s,v,id);
+      if(prior.blind||prior.author.kind==='agent')fail('REVIEW_NOTE_LOCKED','保留 AI 原话，请另加补充。',409);
       if(counter(input.expectedRevision,'expectedRevision')!==prior.revision) conflict('note',prior.revision,id);
       const snapshot=prior.capture.snapshotId===null?null:this.row(SNAPSHOTS,p,s,v,prior.capture.snapshotId);
       const selectedDesignShotIds=shotIds(input.selectedDesignShotIds??prior.selectedDesignShotIds,snapshot,'selectedDesignShotIds');
@@ -174,10 +179,12 @@ export class ReviewEdits {
     },{noteId:id});
   }
   noteByClient(p,s,v,id) {
+    assertOpen(this.review,p,s,v);
     const view=this.view(p,s,v);
     return {note:this.projected(this.row(NOTES,p,s,v,this.noteId(v,id)),view)};
   }
   noteHistory(p,s,v,id,paging) {
+    assertOpen(this.review,p,s,v);
     this.require(p,s,v);
     uuid(id,'noteId');
     const note=this.row(NOTES,p,s,v,id);
@@ -188,6 +195,7 @@ export class ReviewEdits {
     return {items:rows,total:note.revision,...paging};
   }
   notesInView(p,s,v,view,{personal=false,designShotId,segmentId,start,end}={}) {
+    if(roundActive(round(this.review,p,s,v))) return [];
     const rows=this.db.prepare(`SELECT * FROM ${NOTES} WHERE version_id=? ORDER BY created_at,id`).all(v);
     return rows.map(parse).filter(note=>(!personal||note.author.kind==='user'&&note.author.actorId===localReviewer.actorId)&&
       (!start||compareTime(note.capture.time,start)>=0)&&(!end||compareTime(note.capture.time,end)<0))

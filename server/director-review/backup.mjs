@@ -99,7 +99,7 @@ export function validateReviewBackup(input,projects) {
         receiptKeys.add(key);
       }
       if(table===TIMINGS){try{assertTiming(value,row,version);}catch{bad();}}
-      if(table===REQUESTS&&(!['snapshot.append',...(hasEdits?['mapping.replace','note.append','note.revise']:[])].includes(value.operation)||!idOK(value.requestId)||!hashOK(value.hash)||
+      if(table===REQUESTS&&(!['snapshot.append',...(hasEdits?['mapping.replace','note.append','note.revise','blind.round']:[])].includes(value.operation)||!idOK(value.requestId)||!hashOK(value.hash)||
         row.id!==stableId([row.project_id,row.source_id,row.version_id,value.operation,value.requestId]))) bad();
     }
   }

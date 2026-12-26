@@ -1,3 +1,5 @@
+import {validateRounds} from './blind.mjs';
+import {signedAuthor} from './review-edits-model.mjs';
 import {canonical,idOK} from '../project-assets/model.mjs';
 import {stableId} from './model.mjs';
 import {captureRecord,emptyMapping,localReviewer,mappingContents,noteText,shotIds} from './review-edits-model.mjs';
@@ -14,6 +16,7 @@ export function validateReviewEdits(input,versions,snapshots,timings,bad) {
   const mappings=index(input[MAPPINGS]), history=index(input[HISTORY]), notes=index(input[NOTES]);
   const archivedSnapshots=index([...snapshots.values()]), archivedTimings=index([...timings.values()]);
   const requests=index(input[REQUESTS]);
+  validateRounds(requests,notes,history,bad);
   function linked(index,id,v,absent=null){
     if(id===null) return absent;
     const row=index.get(id);
@@ -60,7 +63,7 @@ export function validateReviewEdits(input,versions,snapshots,timings,bad) {
     const {value:n,version_id:v,revision,created_at}=row,head=notes.get(n.id);
     if(!head||head.version_id!==v||!idOK(n.clientNoteId)||n.id!==stableId([v,'note',n.clientNoteId])||
       n.contentVersionId!==v||row.id!==stableId([n.id,revision])||n.revision!==revision||revision<1||
-      revision>head.revision||!same(n.author,localReviewer)||n.updatedAt!==created_at||
+      revision>head.revision||(!n.blind&&!same(n.author,localReviewer)&&!(n.revision===1&&head.revision===1&&same(n.author,signedAuthor(n.text))))||n.updatedAt!==created_at||
       !Number.isSafeInteger(n.createdAt)||n.createdAt<1||n.updatedAt<n.createdAt) bad();
     const base=revision===1?n:history.get(stableId([n.id,1]))?.value;
     const previous=revision>1?history.get(stableId([n.id,revision-1]))?.value:null;

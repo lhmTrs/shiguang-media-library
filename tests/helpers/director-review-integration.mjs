@@ -6,6 +6,10 @@ export async function integrated({page,desk,card,preview,seekFrame,check,shots})
   const click=async name=>button(name).click({timeout:6000});
   const review=desk().locator('.dd-review');
   const field=selector=>review.locator(selector);
+  let oldNoteRequest;
+  page.on('request',req=>{
+    if(req.method()==='POST'&&req.url().endsWith('/notes'))oldNoteRequest=req.postDataJSON();
+  });
   const input=(name,value)=>field('[name="'+name+'"]').fill(value);
   const waitReady=()=>expect(desk().getByRole('slider',{name:'定位到帧'})).toBeVisible({timeout:18000});
   page.setDefaultTimeout(7000);
@@ -78,5 +82,65 @@ export async function integrated({page,desk,card,preview,seekFrame,check,shots})
     await expect(desk().locator('.dd-shot')).toContainText('新版长镜头');
     await expect(desk().locator('.dd-right')).toContainText('新版整段提交');
     await expect(desk().locator('.dd-right')).not.toContainText('后镜原稿');
+  });
+  await check('两份邀请独立提交，首轮不泄露，复核保留首稿与署名',async()=>{
+    const {submitBlind}=await import('../../scripts/director-blind.mjs');
+    const port=Number(new URL(page.url()).port);
+    assert.notEqual(port,4317);
+    await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+    await field('.dd-blind-head').click();
+    const {request}=page.context();
+    const read=(url,libraryId)=>request.get(new URL(url,page.url()).href,{headers:{'X-Shiguang-Library-Id':libraryId}});
+    await click('复制管理码');
+    await click('已保存管理码，发起盲审');
+    await expect(review).toContainText('0 / 2 已交');
+    await expect(desk()).not.toContainText('需要核对空间连续性');
+    const invitation=async name=>{
+      await field('.dd-blind-row').filter({hasText:name}).getByRole('button',{name:'复制邀请'}).click();
+      await expect(review).toContainText('已复制 '+name);
+      return JSON.parse(await page.evaluate(()=>navigator.clipboard.readText()));
+    };
+    const a=await invitation('Codex'),b=await invitation('Gemini');
+    assert.ok(a.key!==b.key);
+    const send=(invite,text,reason)=>submitBlind({invite,requestId:crypto.randomUUID(),stage:reason?'follow':'first',reason,
+      items:[{frame:366,kind:'observation',category:'generation',text}]},{port});
+    const first=await send(a,'甲的独立意见');
+    assert.equal(first.state,'collecting');
+    const get=suffix=>read(a.path+suffix,a.libraryId);
+    const context=await (await get('/workspace')).json();
+    assert.equal(context.blind.state,'collecting');
+    assert.ok(context.snapshotSummary?.id);
+    assert.equal(context.notes.current.total,0);
+    assert.equal((await (await get('/notes')).json()).total,0);
+    for(const suffix of ['/notes/'+first.ids[0]+'/revisions','/notes/by-client-id/'+oldNoteRequest.clientNoteId,
+      '/mapping/revisions','/requests/'+oldNoteRequest.requestId+'?operation=note.append']){
+      assert.equal((await get(suffix)).status(),423,suffix);
+    }
+    assert.equal((await read('/api/storyboard/backup',a.libraryId)).status(),423);
+    assert.doesNotMatch(JSON.stringify(context),/需要核对空间连续性|甲的独立意见|keyHash|ownerHash/);
+    await assert.rejects(send(a,'企图重复交首稿'));
+    await assert.rejects(send({...a,name:'Gemini'},'冒名'));
+    await assert.rejects(send(b,'提前解封','未交稿'));
+    await assert.rejects(send({...b,key:'f'.repeat(64)},'伪造'));
+    await click('更新进度');await expect(review).toContainText('1 / 2 已交');
+    await expect(desk()).not.toContainText('甲的独立意见');
+    if(shots)await page.screenshot({path:shots+'/blind.png'});
+    assert.equal((await send(b,'乙的独立意见')).state,'released');
+    await click('更新进度');
+    await expect(review).toContainText('交叉复核');
+    await click('批注');
+    await expect(review).toContainText('乙的独立意见');
+    await send(a,'核对后补充','看过第二份意见');
+    assert.equal((await read('/api/storyboard/backup',a.libraryId)).status(),200);
+    assert.equal((await (await get('/notes')).json()).total,4);
+    await click('更新进度');
+    await expect(review).toContainText('交叉复核');
+    for(const text of ['甲的独立意见','乙的独立意见','核对后补充','Codex · 首轮','Gemini · 首轮','复核原因 · 看过第二份意见'])
+      await expect(review).toContainText(text);
+    await expect(field('.dd-review-line').filter({hasText:'甲的独立意见'}).getByText('修订原话')).toHaveCount(0);
+    await field('.dd-blind-head').click();
+    await page.setViewportSize({width:1440,height:1024});
+    await field('.dd-review-line').filter({hasText:'乙的独立意见'}).scrollIntoViewIfNeeded();
+    if(shots)await page.screenshot({path:shots+'/released.png'});
   });
 }

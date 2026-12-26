@@ -416,3 +416,101 @@ test('calibration and notes retain independent histories, ownership, receipts an
   assert.equal(restored.edits.mapping(p,s,v).revision,53);
   assert.deepEqual(restored.edits.noteHistory(p,s,v,note.id,pageArgs).items.map(n=>n.text),['',revise.text]);
 });
+
+test('blind review seals old notes, commits batches atomically, preserves signatures and first answers across restore',async t=>{
+  const {startRound,submitRound}=await import('../server/director-review/blind.mjs');
+  const f=await fixture(t);encode(f);f.bytes=await fs.readFile(f.file);
+  const source=await imported(f),p=f.project.id,s=source.id;
+  initialize(f);ensureReviewSchema(f.lib.db);
+  const review=new DirectorReview(f.catalog,{libraryId:()=>libraryId}),e=review.edits;
+  const {sourceRevision}=await review.entry(p,s);
+  const {contentVersionId:v}=await settled(review,p,s,review.prepare(p,s,{
+    requestId:randomUUID(),expectedSourceRevision:sourceRevision,expectedContentVersionId:null,includeFrameIndex:false}).operationId);
+  const {timingRevision}=await settled(review,p,s,review.prepare(p,s,{
+    requestId:randomUUID(),expectedSourceRevision:sourceRevision,expectedContentVersionId:v,includeFrameIndex:true}).operationId);
+  const old={requestId:randomUUID(),expectedContentVersionId:v,clientNoteId:randomUUID(),
+    capture:{time:clipTime(0)},kind:'marker',text:'Gemini｜prior judgment'};
+  const note=(await e.addNote(p,s,v,old)).note;
+  assert.equal(note.author.displayName,'Gemini');
+  const map=e.replaceMapping(p,s,v,{requestId:randomUUID(),expectedContentVersionId:v,expectedRevision:0,
+    snapshotId:null,timingRevision,segments:[{id:randomUUID(),range:{start:clipTime(0),endExclusive:clipTime(50)},
+    frameRange:{startFrame:0,endFrameExclusive:50},designShotIds:[],state:'corrected',basis:'manual_observation',note:'old cut judgment'}],shotCoverage:[]});
+  const args=[review,p,s,v],keys=['a','b','c'].map(x=>x.repeat(64));
+  const config={expectedContentVersionId:v,participants:['Codex','Gemini'].map((name,i)=>({name,keyHash:sha256(keys[i])})),ownerHash:sha256(keys[2])};
+  const start=startRound(...args,config);
+  assert.equal(start.state,'collecting');
+  assert.deepEqual(startRound(...args,config),start);
+  assert.throws(()=>startRound(...args,{...config,ownerHash:sha256('new')}),{status:409});
+  const item={frame:4,kind:'observation',text:'first secret',category:'prompt'};
+  const submit={requestId:randomUUID(),expectedContentVersionId:v,key:keys[0],items:[item]};
+  const post=(body,stage='first')=>submitRound(...args,body,stage);
+  assert.throws(()=>post({...submit,key:keys[2]}),{status:403});
+  assert.throws(()=>post({...submit,items:[item,{...item,frame:88888}]}),{status:400});
+  const locked=post(submit);
+  assert.deepEqual(locked,post(submit));
+  assert.throws(()=>post({...submit,requestId:randomUUID()}),{status:409});
+  assert.throws(()=>post({...submit,requestId:randomUUID(),reason:'early'},'follow'),{status:409});
+  const page={limit:100,offset:0};
+  assert.equal(e.notes(p,s,v,page).total,0);
+  assert.throws(()=>e.noteHistory(p,s,v,note.id,page),{status:423});
+  assert.throws(()=>e.noteByClient(p,s,v,note.clientNoteId),{status:423});
+  assert.throws(()=>review.receipt(p,s,v,'note.append',old.requestId),{status:423});
+  await assert.rejects(e.addNote(p,s,v,old),{status:423});
+  const w=await review.workspace(p,s,v,clipTime(4));
+  assert.equal(w.blind.state,'collecting');assert.equal(w.notes.current.total,0);
+  assert.equal(w.mapping.id,map.mapping.id);
+  assert.doesNotMatch(JSON.stringify(w),/old cut judgment|first secret|prior judgment|keyHash/);
+  const archive=()=>reviewBackup(f.lib.db);
+  const validate=data=>validateReviewBackup(data,[{id:p,project_kind:'normal'}]);
+  validate(archive());
+  assert.ok(!JSON.stringify(archive()).includes(keys[0]));
+  const second=post({...submit,key:keys[1],requestId:randomUUID(),items:[{...item,text:'second'}]});
+  assert.equal(second.state,'released');
+  const id=locked.receipt.ids[0];
+  assert.throws(()=>e.reviseNote(p,s,v,id,{requestId:randomUUID(),expectedContentVersionId:v,expectedRevision:1,kind:'marker',text:'overwrite'}),{code:'REVIEW_NOTE_LOCKED'});
+  const follow={...submit,requestId:randomUUID(),reason:'checked frame',items:[{...item,text:'correction'}]};
+  assert.deepEqual(post(follow,'follow'),post(follow,'follow'));
+  const list=e.notes(p,s,v,page).items;
+  assert.equal(list.length,4);
+  assert.equal(list.find(n=>n.id===id).author.displayName,'Codex');
+  assert.equal(list.find(n=>n.blind?.stage==='follow').blind.reason,follow.reason);
+  assert.equal(list.find(n=>n.id===id).text,item.text);
+  const copy=validate(archive()), target=await fixture(t);ensureReviewSchema(target.lib.db);
+  restoreReviewRows(target.lib.db,copy);
+  assert.deepEqual(reviewBackup(target.lib.db),copy);
+  const row=copy.director_review_note_revisions.find(x=>JSON.parse(x.data_json).id===id);
+  row.data_json=row.data_json.replace('Codex','Claude');
+  assert.throws(()=>validate(copy),{code:'REVIEW_BACKUP_INVALID'});
+});
+
+test('an explicit clean review may be empty, only the owner can release an incomplete round',async t=>{
+  const {startRound,submitRound,round,publicRound}=await import('../server/director-review/blind.mjs');
+  const f=await fixture(t);encode(f);f.bytes=await fs.readFile(f.file);
+  const source=await imported(f),p=f.project.id,s=source.id;
+  initialize(f);ensureReviewSchema(f.lib.db);
+  const review=new DirectorReview(f.catalog,{libraryId:()=>libraryId});
+  const {sourceRevision}=await review.entry(p,s);
+  const prepare=async v=>settled(review,p,s,review.prepare(p,s,{requestId:randomUUID(),expectedSourceRevision:sourceRevision,
+    expectedContentVersionId:v,includeFrameIndex:v!==null}).operationId);
+  const {contentVersionId:v}=await prepare(null);
+  const args=[review,p,s,v],key='a'.repeat(64),owner='b'.repeat(64);
+  const config={expectedContentVersionId:v,ownerHash:sha256(owner),participants:[
+    {keyHash:sha256(key),name:'Codex'},{keyHash:sha256('c'.repeat(64)),name:'Gemini'}]};
+  assert.throws(()=>startRound(...args,config),{status:409});
+  await prepare(v);
+  assert.throws(()=>startRound(...args,{...config,participants:[config.participants[0],config.participants[0]]}),{status:400});
+  startRound(...args,config);
+  const body={key,expectedContentVersionId:v,requestId:randomUUID(),items:[]};
+  assert.throws(()=>submitRound(...args,body,'first'),{status:400});
+  const done=submitRound(...args,{...body,noIssues:true},'first');
+  assert.equal(done.state,'collecting');
+  assert.ok(done.participants[0].submitted);
+  const stop={key,expectedContentVersionId:v,reason:'未收齐，人工终止'};
+  assert.throws(()=>submitRound(...args,stop,'stop'),{status:403});
+  assert.equal(publicRound(round(...args)).state,'collecting');
+  const result=submitRound(...args,{...stop,key:owner},'stop');
+  assert.equal(result.state,'incomplete');
+  assert.equal(result.stopReason,stop.reason);
+  assert.throws(()=>submitRound(...args,{...body,noIssues:true,key:'c'.repeat(64)},'first'),{status:409});
+  validateReviewBackup(reviewBackup(f.lib.db),[{id:p,project_kind:'normal'}]);
+});

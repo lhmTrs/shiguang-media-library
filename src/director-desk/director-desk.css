@@ -515,3 +515,16 @@ p.dd-pending { align-items: center; padding: 7px 10px; }
 .dd-review .dd-photo-actions select { padding:4px; width:auto; max-width:100%; }
 .dd-photo-actions { margin-top:4px; }
 .dd-photo-picker small { font-size:12px; line-height:1.5; }
+
+.dd-review .dd-blind-head { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:8px 10px; }
+.dd-blind-head span { color:var(--green); }
+.dd-blind { font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+.dd-blind p { margin:5px 0; }
+.dd-blind summary { cursor:pointer; font-weight:600; }
+.dd-review .dd-blind-body[hidden] { display:none; }
+.dd-review .dd-blind-body { margin-top:6px; max-height:45vh; overflow:auto; }
+.dd-blind details[open] { display:grid; gap:8px; }
+.dd-blind details[open] > * { margin-block:4px; }
+.dd-blind-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.dd-blind-row button { margin-left:auto; }
+.dd-review-line .dd-blind-author { color:var(--green); }

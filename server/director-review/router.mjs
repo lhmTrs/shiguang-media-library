@@ -1,7 +1,8 @@
+import {assertOpen,neutralMapping,publicRound,round,roundActive,startRound,submitRound} from './blind.mjs';
 import {pipeline} from 'node:stream/promises';
 import {exportPhotos,restorePhotos} from './reference-pack.mjs';
 import express from 'express';
-import {compareTime,counter,decimalInteger,fail,hashOK,invalid,time,uuid} from './model.mjs';
+import {compareTime,counter,decimalInteger,fail,hashOK,sha256,invalid,time,uuid} from './model.mjs';
 import {resolveTime} from './timing.mjs';
 import {shotContext} from './snapshot.mjs';
 
@@ -115,9 +116,25 @@ export function directorReviewRouter(store,{sendMedia,activity=fn=>fn()}) {
     return res.status(replayed?200:201).json(result);
   });
   const edits=store.edits;
-  route('get',V+'/mapping',(_req,res,p,s,v)=>res.json(edits.mapping(p,s,v)));
-  route('get',V+'/mapping/revisions',(req,res,p,s,v)=>res.json(edits.mappingHistory(p,s,v,pages(req.query))));
-  route('get',V+'/mapping/revisions/:mappingId',(req,res,p,s,v)=>res.json(edits.mapping(p,s,v,req.params.mappingId)));
+  route('get',V+'/blind',(_req,res,p,s,v)=>{
+    edits.require(p,s,v);
+    res.json(publicRound(round(store,p,s,v)));
+  });
+  route('post',V+'/blind/start',(req,res,p,s,v)=>res.json(startRound(store,p,s,v,req.body)));
+  route('post',V+'/blind/verify',(req,res,p,s,v)=>{
+    edits.require(p,s,v);
+    const r=round(store,p,s,v);
+    if(req.body?.expectedContentVersionId!==v||!hashOK(req.body?.key)||
+      !r?.participants.some(m=>m.name===req.body.name&&m.keyHash===sha256(req.body.key)))fail('REVIEW_BLIND_FORBIDDEN','管理码不匹配。',403);
+    res.json(publicRound(r));
+  });
+  for(const step of ['first','follow','stop']){
+    route('post',V+'/blind/'+step,(req,res,p,s,v)=>res.json(submitRound(store,p,s,v,req.body,step)));
+  }
+  const display=(p,s,v,m)=>roundActive(round(store,p,s,v))?neutralMapping(m):m;
+  route('get',V+'/mapping',(_req,res,p,s,v)=>res.json(display(p,s,v,edits.mapping(p,s,v))));
+  route('get',V+'/mapping/revisions',(req,res,p,s,v)=>res.json(store.read(()=>{assertOpen(store,p,s,v);return edits.mappingHistory(p,s,v,pages(req.query));})));
+  route('get',V+'/mapping/revisions/:mappingId',(req,res,p,s,v)=>res.json(display(p,s,v,edits.mapping(p,s,v,req.params.mappingId))));
   route('put',V+'/mapping',(req,res,p,s,v)=>{
     const {replayed,...result}=edits.replaceMapping(p,s,v,req.body);
     return res.json(result);

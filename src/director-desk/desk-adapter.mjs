@@ -162,8 +162,13 @@ function extractReferenceClaims(claims) {
   return out;
 }
 const NOTE_KIND = {marker: 'note', observation: 'seen', judgment: 'cause'};
+export function noteByline(note) {
+  const legacy=note.author?.kind==='user' && /^(Codex|Gemini|Claude)｜/.exec(note.text||'');
+  const name=legacy?legacy[1]+'（原文署名）':note.author?.displayName||'未署名';
+  return name+(note.blind?.stage==='first'?' · 首轮':note.blind?.stage==='follow'?' · 复核':'');
+}
 export function deskNote(note) {
-  return {id: note.id, author: note.author?.displayName || '未署名', authorKind: note.author?.kind === 'agent' ? 'agent' : 'user', kind: NOTE_KIND[note.kind] || 'note',
+  return {id: note.id, author: noteByline(note), authorKind: note.author?.kind === 'agent' ? 'agent' : 'user', kind: NOTE_KIND[note.kind] || 'note',
     text: typeof note.text === 'string' ? note.text : '', shotKeys: note.currentResolution?.designShotIds || [],
     frame: Number.isInteger(note.capture?.observedFrameIndex) ? note.capture.observedFrameIndex : null, time: seconds(note.capture?.time),
     createdAt: Number.isFinite(note.createdAt) ? new Date(note.createdAt).toISOString() : ''};
@@ -436,7 +441,7 @@ export async function openWithTransport(transport, source, video, onData, signal
   const notesState = workspace.notes?.state === 'ready' ? 'ready' : 'not_implemented';
   if (source === 'api') {
     if (workspace.contentVersion?.id !== versionId) return watchOnly('source-replaced', '工作区与播放版本不一致。');
-    emit({review:{snapshot, mapping:workspace.mapping}});
+    emit({review:{snapshot, mapping:workspace.mapping, blind:workspace.blind}});
   }
   if (snapshot) {
     const view = snapshotView(snapshot, notes);

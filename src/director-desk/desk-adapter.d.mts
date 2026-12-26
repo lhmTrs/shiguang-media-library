@@ -15,6 +15,7 @@ export function plannedSeconds(range: {start: string; end: string; timeBase: {nu
 export function decodeRanges(fullText: string | null, ranges: {startByte: number; endByte: number}[]): {ok: true; text: string} | {ok: false; reason: string};
 export function pickClaim(claims: SnapshotDto['evidence']['claims'] | undefined, side: 'storyboard' | 'submission'): {label: string; verified: boolean; conflict: boolean};
 export function originalOf(original: ReviewText | null | undefined): string | null;
+export function noteByline(note:NoteDto):string;
 export function deskNote(note: NoteDto): DeskNote;
 export function uniqueNotes(lists: DeskNote[][]): DeskNote[];
 export type SnapshotView = Pick<DeskData, 'promptSplit' | 'segmentationIssue' | 'wholePrompt' | 'storyboardDocument' | 'sharedConstraints' | 'provenance' | 'references' | 'referenceClaims' | 'shots'>;
